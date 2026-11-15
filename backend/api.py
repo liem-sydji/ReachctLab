@@ -25,9 +25,14 @@ from database import (
     update_db_entry, delete_db_entry, rename_column_in_db, set_db_columns,
     delete_column_from_db,
     add_collaborator, get_collaborators, remove_collaborator,
+    get_user_by_api_key_hash, set_user_api_key, touch_api_key_last_used,
+    get_user_api_key_meta, get_user_by_id,
 )
 from reachct import scrape_google_maps, export_to_excel
-from auth    import verify_google_token, create_jwt, decode_jwt
+from auth import (
+    verify_google_token, create_jwt, decode_jwt,
+    generate_api_key, hash_api_key, looks_like_api_key,
+)
 
 # ── Inline AI helpers (Claude Haiku) ─────────────────────────────────────────
 import anthropic as _anthropic
@@ -45,6 +50,18 @@ def _generate_json(prompt: str, max_tokens: int = 2000) -> str:
 
 app = FastAPI(title="ReachCT API", version="2.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def api_key_header_to_bearer(request, call_next):
+    """Allow x-api-key by normalizing it into Authorization: Bearer <key>."""
+    api_key = request.headers.get("x-api-key")
+    auth = request.headers.get("authorization")
+    if api_key and not auth:
+        raw = [(k, v) for k, v in request.scope["headers"] if k.lower() != b"authorization"]
+        raw.append((b"authorization", f"Bearer {api_key.strip()}".encode("latin-1")))
+        request.scope["headers"] = raw
+    return await call_next(request)
 
 # ── Queue ─────────────────────────────────────────────────────────────────────
 import threading, queue as queue_module
@@ -88,13 +105,51 @@ def queue_worker():
 threading.Thread(target=queue_worker, daemon=True).start()
 
 # ── Auth helpers ──────────────────────────────────────────────────────────────
-def get_current_user(authorization: str = None) -> dict:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    payload = decode_jwt(authorization[7:])
-    if not payload:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
-    return payload
+def _user_payload_from_row(user: dict) -> dict:
+    return {
+        "sub":     str(user["id"]),
+        "email":   user.get("email") or "",
+        "name":    user.get("name") or "",
+        "picture": user.get("picture") or "",
+        "auth":    "api_key",
+    }
+
+
+def _resolve_api_key(raw_key: str) -> dict:
+    user = get_user_by_api_key_hash(hash_api_key(raw_key))
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid API key")
+    touch_api_key_last_used(user["id"])
+    return _user_payload_from_row(user)
+
+
+def get_current_user(authorization: str = None, x_api_key: str = None) -> dict:
+    """Accept JWT Bearer, API-key Bearer, or x-api-key header."""
+    if x_api_key and x_api_key.strip():
+        return _resolve_api_key(x_api_key.strip())
+
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization[7:].strip()
+        if looks_like_api_key(token):
+            return _resolve_api_key(token)
+        payload = decode_jwt(token)
+        if not payload:
+            raise HTTPException(status_code=401, detail="Invalid or expired token")
+        payload = dict(payload)
+        payload["auth"] = "jwt"
+        return payload
+
+    raise HTTPException(status_code=401, detail="Not authenticated")
+
+
+def _ensure_api_key(user: dict) -> tuple:
+    """Mint a key if the user has none. Returns (plaintext_or_None, meta)."""
+    meta = get_user_api_key_meta(user["id"])
+    if meta and meta.get("has_key"):
+        return None, meta
+    raw, key_hash, prefix = generate_api_key()
+    meta = set_user_api_key(user["id"], key_hash, prefix)
+    return raw, meta
 
 # ── Startup ───────────────────────────────────────────────────────────────────
 @app.on_event("startup")
@@ -128,12 +183,83 @@ def auth_google(body: GoogleAuthRequest):
         raise HTTPException(status_code=401, detail="Invalid Google token")
     user  = upsert_user(info["sub"], info.get("email",""), info.get("name",""), info.get("picture",""))
     token = create_jwt(user["id"], info.get("email",""), info.get("name",""), info.get("picture",""))
-    return {"token": token, "user": {"id": user["id"], "email": info.get("email",""), "name": info.get("name",""), "picture": info.get("picture","")}}
+    plaintext_key, key_meta = _ensure_api_key(user)
+    resp = {
+        "token": token,
+        "user": {
+            "id": user["id"],
+            "email": info.get("email",""),
+            "name": info.get("name",""),
+            "picture": info.get("picture",""),
+            "api_key_prefix": key_meta.get("api_key_prefix"),
+        },
+    }
+    if plaintext_key:
+        resp["api_key"] = plaintext_key
+        resp["api_key_once"] = True
+    return resp
 
 @app.get("/api/auth/me")
 def auth_me(authorization: str = Header(default=None)):
     payload = get_current_user(authorization)
-    return {"id": payload["sub"], "email": payload["email"], "name": payload["name"], "picture": payload["picture"]}
+    meta = get_user_api_key_meta(int(payload["sub"])) or {}
+    return {
+        "id": payload["sub"],
+        "email": payload["email"],
+        "name": payload["name"],
+        "picture": payload["picture"],
+        "api_key_prefix": meta.get("api_key_prefix"),
+        "has_api_key": bool(meta.get("has_key")),
+    }
+
+
+# ── API keys (Settings / MCP) ─────────────────────────────────────────────────
+@app.get("/api/auth/api-key")
+def get_api_key_meta(authorization: str = Header(default=None)):
+    user = get_current_user(authorization)
+    meta = get_user_api_key_meta(int(user["sub"]))
+    if not meta:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {
+        "has_key": bool(meta.get("has_key")),
+        "prefix": meta.get("api_key_prefix"),
+        "created_at": meta.get("api_key_created_at"),
+        "last_used_at": meta.get("api_key_last_used_at"),
+        "api_key": None,
+    }
+
+
+@app.post("/api/auth/api-key")
+def mint_or_ensure_api_key(authorization: str = Header(default=None)):
+    """Ensure the user has a key; return plaintext only if newly created."""
+    user = get_current_user(authorization)
+    db_user = get_user_by_id(int(user["sub"]))
+    if not db_user:
+        raise HTTPException(status_code=404, detail="User not found")
+    plaintext, meta = _ensure_api_key(db_user)
+    return {
+        "has_key": True,
+        "prefix": meta.get("api_key_prefix"),
+        "created_at": meta.get("api_key_created_at"),
+        "last_used_at": meta.get("api_key_last_used_at"),
+        "api_key": plaintext,
+        "api_key_once": bool(plaintext),
+    }
+
+
+@app.post("/api/auth/api-key/regenerate")
+def regenerate_api_key(authorization: str = Header(default=None)):
+    user = get_current_user(authorization)
+    raw, key_hash, prefix = generate_api_key()
+    meta = set_user_api_key(int(user["sub"]), key_hash, prefix)
+    return {
+        "has_key": True,
+        "prefix": meta.get("api_key_prefix") or prefix,
+        "created_at": meta.get("api_key_created_at"),
+        "last_used_at": None,
+        "api_key": raw,
+        "api_key_once": True,
+    }
 
 # ── Scrape ────────────────────────────────────────────────────────────────────
 @app.get("/api/scrape")

@@ -210,6 +210,7 @@ export default function EmailTemplatesPage() {
     if (p === "/") navigate("/");
     else if (p === "databases") navigate("/dashboard");
     else if (p === "campaigns") navigate("/campaigns");
+    else if (p === "settings") navigate("/settings");
   };
 
   return (

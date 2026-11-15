@@ -382,3 +382,24 @@ export const InternshipKindIcon = ({ size = 18 }) => (
     <path d="M32 16v10" stroke={coral} strokeWidth="2.5" strokeLinecap="round" />
   </StickerShell>
 );
+
+/** Gear / settings sticker — thick teeth + hard shadow. */
+export const SettingsIcon = ({ size = 18 }) => (
+  <StickerShell size={size} viewBox="0 0 40 40">
+    <path
+      d="M20 7.2l2.1 1.2 2.4-.5 1.4 2.1 2.4.6.5 2.4 2.1 1.4-.5 2.4 1.2 2.1-1.2 2.1.5 2.4-2.1 1.4-.5 2.4-2.4.6-1.4 2.1-2.4-.5L20 32.8l-2.1-1.2-2.4.5-1.4-2.1-2.4-.6-.5-2.4-2.1-1.4.5-2.4-1.2-2.1 1.2-2.1-.5-2.4 2.1-1.4.5-2.4 2.4-.6 1.4-2.1 2.4.5L20 7.2z"
+      fill={ink}
+      transform="translate(2.2 2.2)"
+    />
+    <path
+      d="M20 7.2l2.1 1.2 2.4-.5 1.4 2.1 2.4.6.5 2.4 2.1 1.4-.5 2.4 1.2 2.1-1.2 2.1.5 2.4-2.1 1.4-.5 2.4-2.4.6-1.4 2.1-2.4-.5L20 32.8l-2.1-1.2-2.4.5-1.4-2.1-2.4-.6-.5-2.4-2.1-1.4.5-2.4-1.2-2.1 1.2-2.1-.5-2.4 2.1-1.4.5-2.4 2.4-.6 1.4-2.1 2.4.5L20 7.2z"
+      fill={creamLight}
+      stroke={ink}
+      strokeWidth="2.4"
+      strokeLinejoin="round"
+    />
+    <circle cx="20" cy="20" r="6.2" fill={ink} transform="translate(1.6 1.6)" />
+    <circle cx="20" cy="20" r="6.2" fill={marigold} stroke={ink} strokeWidth="2.4" />
+    <circle cx="20" cy="20" r="2.4" fill={creamLight} stroke={ink} strokeWidth="1.8" />
+  </StickerShell>
+);

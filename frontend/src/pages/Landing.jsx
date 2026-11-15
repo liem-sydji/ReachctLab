@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ReachCTLogo, SearchIcon, DatabaseIcon, DashboardIcon } from "../components/icons.jsx";
+import { ReachCTLogo, SearchIcon, DatabaseIcon, DashboardIcon, SettingsIcon } from "../components/icons.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 import { PageTransition, SparkleField, LandingWaveField } from "../components/ui/index.js";
 
@@ -93,6 +93,16 @@ export default function Landing() {
 
         <button className="landing-info-link" onClick={() => navigate("/info")}>
           How to use ReachCT?
+        </button>
+
+        <button
+          type="button"
+          className="landing-settings"
+          onClick={() => navigate(user ? "/settings" : "/login")}
+          aria-label="Settings"
+        >
+          <SettingsIcon size={34} />
+          <span className="landing-settings__label">Settings</span>
         </button>
       </div>
     </PageTransition>

@@ -1,14 +1,15 @@
-import { ReachCTLogo, DatabaseIcon, MailIcon, TemplateIcon } from "./icons.jsx";
+import { ReachCTLogo, DatabaseIcon, MailIcon, TemplateIcon, SettingsIcon } from "./icons.jsx";
 
 const NAV = [
   { key: "databases", label: "Databases", Icon: DatabaseIcon },
   { key: "campaigns", label: "Mail Campaigns", Icon: MailIcon },
   { key: "templates", label: "Email Templates", Icon: TemplateIcon },
+  { key: "settings", label: "Settings", Icon: SettingsIcon },
 ];
 
 /**
- * Shared app sidebar for Dashboard / Spreadsheet / Campaigns / Templates.
- * Visual-only Groovy Halftone chrome; onNav keys: "/" | "databases" | "campaigns" | "templates".
+ * Shared app sidebar for Dashboard / Spreadsheet / Campaigns / Templates / Settings.
+ * Visual-only Groovy Halftone chrome; onNav keys: "/" | "databases" | "campaigns" | "templates" | "settings".
  */
 export default function DashboardLeftPanel({ user, activePage = "databases", onNav }) {
   return (

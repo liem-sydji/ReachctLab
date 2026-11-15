@@ -42,6 +42,7 @@ import {
   HeartExeIcon,
   CursorIcon,
   PaperclipBuddyIcon,
+  SettingsIcon,
 } from "../components/icons.jsx";
 
 const SWATCHES = [
@@ -183,6 +184,7 @@ export default function StyleGuidePage() {
                 ["Heart .EXE", <HeartExeIcon size={56} />],
                 ["Cursor", <CursorIcon size={44} />],
                 ["Clip buddy", <PaperclipBuddyIcon size={48} />],
+                ["Settings", <SettingsIcon size={48} />],
               ].map(([label, node]) => (
                 <div key={label} className="sg-icon-tile">
                   <div className="sg-icon-tile__art">{node}</div>

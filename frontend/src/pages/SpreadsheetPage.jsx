@@ -1604,6 +1604,7 @@ export default function SpreadsheetPage() {
           else if (p === "databases") navigate("/dashboard");
           else if (p === "campaigns") navigate("/campaigns");
           else if (p === "templates") navigate("/templates");
+          else if (p === "settings") navigate("/settings");
         }}
       />
 

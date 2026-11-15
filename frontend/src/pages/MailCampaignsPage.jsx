@@ -682,6 +682,7 @@ export default function MailCampaignsPage() {
     if (p==="/")           navigate("/");
     else if (p==="databases")  navigate("/dashboard");
     else if (p==="templates")  navigate("/templates");
+    else if (p==="settings")   navigate("/settings");
     // "campaigns" = current page, do nothing
   };
 
