@@ -19,6 +19,16 @@ HTTP-only Model Context Protocol server for ReachCT. External LLMs (Claude Deskt
 | `add_columns` / `reorder_columns` / `set_columns` | Column schema / order |
 | `rename_column` / `delete_column` | Rename or drop a column |
 | `enrich_database` | Scrape row websites or pull from shared company pool |
+| `gmail_status` | Is Gmail connected? (connecting is done in ReachCT Settings) |
+| `preview_campaign` | How many rows of a company DB can get a draft |
+| `draft_campaign_template` | ReachAI writes one reusable subject/body with `{{merge tags}}` |
+| `create_gmail_drafts` | Start N Gmail **drafts** (template or personalized) → returns `job_id` |
+| `get_campaign_status` | Poll a draft campaign until `done` (works with `job_id` or `campaign_id`) |
+| `list_campaigns` | Past draft campaigns with counts |
+
+### Gmail draft campaigns
+
+Drafts only — ReachCT never sends; the user reviews and sends from Gmail. Company databases only. Flow: `list_databases` → `preview_campaign` → (`draft_campaign_template`, approve with the user) → `create_gmail_drafts` → `get_campaign_status` until `done`. `create_gmail_drafts` returns `job_id` immediately (same polling pattern as scrapes), so a large batch never blocks a tool call. `mode='personalized'` makes ReachAI write each row's email server-side (max 50 recipients, uses Claude credit). Gmail OAuth tokens stay on the ReachCT server; MCP only ever holds the ReachCT API key.
 
 ### Duplicates & comments
 

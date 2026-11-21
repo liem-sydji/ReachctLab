@@ -16,13 +16,16 @@ import uuid
 from html import escape
 
 import gmail_client
+import personalize
 from database import (add_campaign_drafts, create_campaign, fail_pending_campaign_drafts,
-                      get_db_entries, get_oauth_token, update_campaign_draft,
-                      update_campaign_progress)
+                      get_campaign, get_db_entries, get_oauth_token, get_user_database,
+                      get_user_databases, update_campaign_draft, update_campaign_progress)
 import gmail_oauth
 
 MAX_RECIPIENTS = int(os.environ.get("GMAIL_CAMPAIGN_MAX", "500"))
 PACE_S         = float(os.environ.get("GMAIL_DRAFT_PACE_S", "0.25"))
+# Personalized mode is one Claude call per row: keep batches small (cost + wall-clock).
+MAX_PERSONALIZED = int(os.environ.get("GMAIL_PERSONALIZED_MAX", "50"))
 
 MODES = ("template", "personalized")
 
@@ -91,7 +94,8 @@ def plan_recipients(entries: list, subject: str, body: str) -> list:
         data  = entry.get("data") or {}
         email = extract_email(data)
         row = {"contact_entry_id": entry.get("id"), "company_name": company_name(data),
-               "to_email": email or "", "subject": "", "body": "", "status": "pending", "error": None}
+               "to_email": email or "", "subject": "", "body": "", "status": "pending", "error": None,
+               "_data": data}
         if not email:
             row.update(status="skipped", error="no_email")
         elif email in seen:
@@ -112,6 +116,8 @@ def preview(entries: list) -> dict:
         "without_email":  sum(1 for r in planned if r["error"] == "no_email"),
         "duplicates":     sum(1 for r in planned if r["error"] == "duplicate_email"),
         "max_recipients": MAX_RECIPIENTS,
+        "max_personalized": MAX_PERSONALIZED,
+        "reachai_configured": personalize.configured(),
         "sample":         [{"company_name": r["company_name"], "to_email": r["to_email"]} for r in ok[:5]],
     }
 
@@ -132,16 +138,26 @@ def get_job(job_id: str, user_id: int) -> dict | None:
 
 
 def start_campaign(user_id: int, *, name: str, mode: str, database: dict,
-                   subject: str, body: str) -> dict:
-    """Validate, record the campaign and its planned drafts, and start the draft job."""
+                   subject: str = "", body: str = "", instructions: str = "") -> dict:
+    """Validate, record the campaign and its planned drafts, and start the draft job.
+
+    template:     subject + body required; one identical email (merge tags filled) per row.
+    personalized: instructions required; ReachAI writes each row's subject/body server-side.
+                  subject/body are optional here and serve as an example to follow."""
     if mode not in MODES:
         raise CampaignError(400, f"Unknown campaign mode '{mode}'.")
-    if mode != "template":
-        raise CampaignError(400, "Personalized campaigns are not available yet. Use template mode.")
-    if not (subject or "").strip():
-        raise CampaignError(400, "Subject is required.")
-    if not re.sub(r"<[^>]*>|&nbsp;|\s", "", body or ""):
-        raise CampaignError(400, "Email body is required.")
+    body_empty = not re.sub(r"<[^>]*>|&nbsp;|\s", "", body or "")
+    if mode == "template":
+        if not (subject or "").strip():
+            raise CampaignError(400, "Subject is required.")
+        if body_empty:
+            raise CampaignError(400, "Email body is required.")
+    else:
+        if not (instructions or "").strip():
+            raise CampaignError(400, "Instructions are required for personalized campaigns: say what the "
+                                     "email should achieve and any points to include.")
+        if not personalize.configured():
+            raise CampaignError(503, "ReachAI is not configured on the server (ANTHROPIC_API_KEY missing).")
     if database.get("kind") == "linkedin":
         raise CampaignError(400, "Campaigns use company databases only (Google Maps / company scrapes).")
 
@@ -157,17 +173,20 @@ def start_campaign(user_id: int, *, name: str, mode: str, database: dict,
                for j in campaign_jobs.values()):
             raise CampaignError(409, "A campaign is already creating drafts. Wait for it to finish.")
 
-    planned = plan_recipients(get_db_entries(database["id"]), subject, body)
+    planned = plan_recipients(get_db_entries(database["id"]),
+                              subject if mode == "template" else "", body if mode == "template" else "")
     sendable = [r for r in planned if r["status"] == "pending"]
     if not sendable:
         raise CampaignError(400, "No rows with an email address in that database.")
-    if len(sendable) > MAX_RECIPIENTS:
-        raise CampaignError(400, f"That database has {len(sendable)} recipients; the limit per campaign "
-                                 f"is {MAX_RECIPIENTS}. Split it into smaller databases.")
+    limit = MAX_RECIPIENTS if mode == "template" else MAX_PERSONALIZED
+    if len(sendable) > limit:
+        raise CampaignError(400, f"That database has {len(sendable)} recipients; the limit per {mode} campaign "
+                                 f"is {limit}. Split it into smaller databases.")
 
     skipped = len(planned) - len(sendable)
     campaign_id = create_campaign(user_id, name, mode, database["id"], database.get("name") or "",
-                                  subject.strip(), body, token_row.get("gmail_email"), len(sendable))
+                                  (subject or "").strip(), body or "", token_row.get("gmail_email"),
+                                  len(sendable), (instructions or "").strip())
     draft_ids = add_campaign_drafts(campaign_id, planned)
     for row, draft_id in zip(planned, draft_ids):
         row["_draft_id"] = draft_id
@@ -175,11 +194,14 @@ def start_campaign(user_id: int, *, name: str, mode: str, database: dict,
 
     job_id = uuid.uuid4().hex[:8]
     job = {
-        "job_id": job_id, "campaign_id": campaign_id, "status": "queued",
+        "job_id": job_id, "campaign_id": campaign_id, "mode": mode, "status": "queued",
         "total": len(sendable), "processed": 0, "created": 0, "failed": 0, "skipped": skipped,
         "current": None, "error": None, "started_at": time.time(), "finished_at": None,
         "gmail_email": token_row.get("gmail_email"),
         "_user_id": user_id,
+        "_instructions": (instructions or "").strip(),
+        "_base_subject": (subject or "").strip(),
+        "_base_body": body or "",
     }
     with _jobs_lock:
         campaign_jobs[job_id] = job
@@ -193,12 +215,19 @@ def _run_job(job: dict, sendable: list, sleep=time.sleep):
     try:
         for i, row in enumerate(sendable):
             job["current"] = row["to_email"]
+            subject, body = row["subject"], row["body"]
             try:
+                if job["mode"] == "personalized":
+                    subject, body = personalize.generate_email(
+                        row["_data"], job["_instructions"],
+                        render(job["_base_subject"], row["_data"], False),
+                        render(job["_base_body"], row["_data"], True))
                 draft = gmail_client.create_draft_with_backoff(
-                    user_id, row["to_email"], row["subject"], row["body"], sleep=sleep)
-                update_campaign_draft(row["_draft_id"], "created", draft.get("draft_id"))
+                    user_id, row["to_email"], subject, body, sleep=sleep)
+                update_campaign_draft(row["_draft_id"], "created", draft.get("draft_id"), None,
+                                      *((subject, body) if job["mode"] == "personalized" else (None, None)))
                 job["created"] += 1
-            except gmail_client.GmailError as e:
+            except (gmail_client.GmailError, personalize.PersonalizeError) as e:
                 update_campaign_draft(row["_draft_id"], "failed", None, e.message[:500])
                 job["failed"] += 1
                 job["processed"] += 1
@@ -235,3 +264,68 @@ def _run_job(job: dict, sendable: list, sleep=time.sleep):
         update_campaign_progress(campaign_id, job["created"], job["failed"], job["skipped"], final)
     except Exception as e:
         print(f"⚠️  campaign {campaign_id} final update: {e}")
+
+
+# ── Shared by the API, ReachAI tools and MCP ──────────────────────────────────
+
+def drafts_url(gmail_email: str | None) -> str:
+    return f"https://mail.google.com/mail/u/{gmail_email}/#drafts" if gmail_email else "https://mail.google.com/mail/#drafts"
+
+
+def _campaign_summary(c: dict) -> dict:
+    return {
+        "id": c["id"], "name": c.get("name"), "mode": c.get("mode"), "status": c.get("status"),
+        "source_database_id": c.get("source_database_id"), "source_database_name": c.get("source_database_name"),
+        "recipients": c.get("contact_count"), "drafts_created": c.get("draft_count"),
+        "failed": c.get("failed_count"), "skipped": c.get("skipped_count"),
+        "gmail_email": c.get("gmail_email"), "drafts_url": drafts_url(c.get("gmail_email")),
+        "created_at": str(c.get("created_at") or ""),
+    }
+
+
+def get_status(user_id: int, job_id: str | None = None, campaign_id: int | None = None) -> dict:
+    """Live job state when this process still has it, plus the saved campaign record.
+    Either id works; pass campaign_id to survive a server restart (jobs are in memory)."""
+    job = get_job(job_id, user_id) if job_id else None
+    if job_id and not job and not campaign_id:
+        raise CampaignError(404, "Job not found (the server may have restarted). Pass campaign_id to read "
+                                 "the saved campaign instead.")
+    campaign_id = campaign_id or (job or {}).get("campaign_id")
+    camp = get_campaign(int(campaign_id), user_id) if campaign_id else None
+    if not camp:
+        raise CampaignError(404, "Campaign not found.")
+    if not job:
+        live = [j for j in campaign_jobs.values() if j["campaign_id"] == camp["id"] and j["_user_id"] == user_id]
+        job = public_job(live[0]) if live else None
+    return {"campaign": _campaign_summary(camp), "job": job,
+            "done": not job or job["status"] in ("done", "error")}
+
+
+def list_company_databases(user_id: int) -> list:
+    """Company databases (no LinkedIn) with how many rows can actually receive a draft."""
+    out = []
+    for db in get_user_databases(user_id):
+        if db.get("kind") == "linkedin":
+            continue
+        pv = preview(get_db_entries(db["id"]))
+        out.append({"id": db["id"], "name": db.get("name"), "kind": db.get("kind"), "role": db.get("role"),
+                    "rows": pv["total"], "with_email": pv["with_email"],
+                    "columns": db.get("columns") or []})
+    return out
+
+
+def draft_template_for(user_id: int, database_id: int, brief: str) -> dict:
+    """ReachAI drafts one reusable subject/body with merge tags for this database."""
+    db = get_user_database(database_id, user_id)
+    if not db:
+        raise CampaignError(403, "Access denied")
+    if not (brief or "").strip():
+        raise CampaignError(400, "Say what the email is for (brief).")
+    entries = [e.get("data") or {} for e in get_db_entries(db["id"])]
+    entries.sort(key=lambda d: extract_email(d) is None)
+    columns = db.get("columns") or sorted({k for d in entries for k in d})
+    try:
+        subject, body = personalize.draft_template(columns, entries[:3], brief)
+    except personalize.PersonalizeError as e:
+        raise CampaignError(503 if e.fatal else 502, e.message)
+    return {"subject": subject, "body": body, "merge_tags": [f"{{{{{c}}}}}" for c in columns]}

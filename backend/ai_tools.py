@@ -154,3 +154,67 @@ def tool_search_google_maps(query: str, city: str, country: str,
         "emails":  sum(1 for r in results if r.get("email")),
         "results": results,
     }
+
+
+# ── Gmail draft campaigns (company databases only; drafts, never sent) ───────
+
+def _campaign_call(fn, *args, **kwargs) -> dict:
+    import campaigns_service
+    try:
+        return fn(*args, **kwargs)
+    except campaigns_service.CampaignError as e:
+        return {"error": e.message}
+
+
+def tool_list_company_databases(user_id: int) -> dict:
+    """Company databases with how many rows have an email (i.e. can get a draft)."""
+    import campaigns_service
+    return _campaign_call(lambda: {"databases": campaigns_service.list_company_databases(user_id)})
+
+
+def tool_pull_rows(user_id: int, db_id: int, limit: int = 25, only_with_email: bool = True) -> dict:
+    """Rows of a company database with their entry ids; by default only rows that have an email."""
+    import campaigns_service
+    db = get_user_database(db_id, user_id)
+    if not db:
+        return {"error": f"Database {db_id} not found or access denied"}
+    limit = max(1, min(int(limit or 25), 50))
+    rows = []
+    for e in get_db_entries(db_id):
+        data = e.get("data") or {}
+        if not any(v and str(v).strip() for v in data.values()):
+            continue
+        if only_with_email and not campaigns_service.extract_email(data):
+            continue
+        rows.append({"entry_id": e["id"], **data})
+    return {"database": db["name"], "total_matching": len(rows), "rows": rows[:limit],
+            "truncated": len(rows) > limit}
+
+
+def tool_draft_campaign_template(user_id: int, db_id: int, brief: str) -> dict:
+    """ReachAI writes a reusable subject/body with {{merge tags}} for this database."""
+    import campaigns_service
+    return _campaign_call(campaigns_service.draft_template_for, user_id, db_id, brief)
+
+
+def tool_create_gmail_drafts(user_id: int, db_id: int, mode: str, subject: str = "", body: str = "",
+                             instructions: str = "", name: str = "") -> dict:
+    """Start the draft job (returns immediately with job_id). Drafts only; nothing is sent."""
+    import campaigns_service
+    db = get_user_database(db_id, user_id)
+    if not db:
+        return {"error": f"Database {db_id} not found or access denied"}
+    from datetime import datetime
+    name = (name or "").strip() or f"{db.get('name') or 'Campaign'} - {datetime.utcnow():%Y-%m-%d %H:%M}"
+    result = _campaign_call(campaigns_service.start_campaign, user_id, name=name, mode=mode,
+                            database=db, subject=subject, body=body, instructions=instructions)
+    if "job_id" not in result:
+        return result
+    return {"job_id": result["job_id"], "campaign_id": result["campaign_id"], "mode": result["mode"],
+            "recipients": result["total"], "skipped": result["skipped"],
+            "note": "Drafts are being created in the background. Use get_campaign_status to check progress."}
+
+
+def tool_get_campaign_status(user_id: int, job_id: str = "", campaign_id: int = 0) -> dict:
+    import campaigns_service
+    return _campaign_call(campaigns_service.get_status, user_id, job_id or None, campaign_id or None)

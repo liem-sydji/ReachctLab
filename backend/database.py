@@ -680,6 +680,7 @@ def init_campaigns_tables():
             "ADD COLUMN IF NOT EXISTS template_subject TEXT DEFAULT ''",
             "ADD COLUMN IF NOT EXISTS template_body TEXT DEFAULT ''",
             "ADD COLUMN IF NOT EXISTS gmail_email TEXT",
+            "ADD COLUMN IF NOT EXISTS instructions TEXT DEFAULT ''",
             "ADD COLUMN IF NOT EXISTS draft_count INT DEFAULT 0",
             "ADD COLUMN IF NOT EXISTS failed_count INT DEFAULT 0",
             "ADD COLUMN IF NOT EXISTS skipped_count INT DEFAULT 0",
@@ -812,18 +813,18 @@ def get_user_campaigns(user_id: int) -> list:
 
 def create_campaign(user_id: int, name: str, mode: str, source_database_id: int,
                     source_database_name: str, subject: str, body: str,
-                    gmail_email: str | None, contact_count: int) -> int:
+                    gmail_email: str | None, contact_count: int, instructions: str = "") -> int:
     conn = get_conn()
     c    = conn.cursor()
     try:
         c.execute("""
             INSERT INTO campaigns (user_id, name, subject, body, mode, source_database_id,
                                    source_database_name, template_subject, template_body,
-                                   gmail_email, contact_count, status)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'creating')
+                                   gmail_email, contact_count, instructions, status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'creating')
             RETURNING id
         """, (user_id, name, subject, body, mode, source_database_id, source_database_name,
-              subject, body, gmail_email, contact_count))
+              subject, body, gmail_email, contact_count, instructions))
         campaign_id = c.fetchone()[0]
         conn.commit()
         return campaign_id
@@ -860,14 +861,17 @@ def add_campaign_drafts(campaign_id: int, rows: list) -> list:
 
 
 def update_campaign_draft(draft_id: int, status: str, gmail_draft_id: str | None = None,
-                          error: str | None = None):
+                          error: str | None = None, subject: str | None = None,
+                          body: str | None = None):
+    """subject/body are only written when given (personalized drafts record what ReachAI wrote)."""
     conn = get_conn()
     c    = conn.cursor()
     try:
         c.execute("""
-            UPDATE campaign_drafts SET status = %s, gmail_draft_id = %s, error = %s, updated_at = NOW()
+            UPDATE campaign_drafts SET status = %s, gmail_draft_id = %s, error = %s,
+                   subject = COALESCE(%s, subject), body = COALESCE(%s, body), updated_at = NOW()
             WHERE id = %s
-        """, (status, gmail_draft_id, error, draft_id))
+        """, (status, gmail_draft_id, error, subject, body, draft_id))
         conn.commit()
     finally:
         conn.close()

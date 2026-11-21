@@ -105,10 +105,33 @@ print(c.pull_from_database(db_id)["markdown"])
 PY
 ```
 
+## 7. Gmail draft campaigns (needs Gmail connected in ReachCT Settings)
+
+```bash
+python - <<'PY'
+from reachct_mcp.client import ReachCTClient
+c = ReachCTClient()
+print(c.gmail_status())                      # connected must be True
+db_id = 123                                  # a COMPANY database with emails
+print(c.preview_campaign(db_id))
+tpl = c.draft_campaign_template(db_id, "Offer interns to the company, friendly, English")
+started = c.create_gmail_drafts(db_id, mode="template", subject=tpl["subject"], body=tpl["body"])
+print(started)                               # job_id returned immediately
+while True:
+    st = c.get_campaign_status(job_id=started["job_id"], wait_s=20)
+    print(st["job"] and (st["job"]["status"], st["job"]["created"], st["job"]["total"]))
+    if not st["pending"]:
+        break
+print(st["campaign"]["drafts_url"])
+# personalized: c.create_gmail_drafts(db_id, mode="personalized", instructions="...")  (max 50 rows, uses Claude)
+PY
+```
+
 ## Pass criteria
 
 - `/api/auth/me` accepts the API key
 - `list_databases` / `create_database` / `save_to_database` / `pull_from_database` round-trip
 - `delete_rows` / `add_columns` / `reorder_columns` / `add_row_comment` work
 - `python -m reachct_mcp` stays up on stdio
+- Draft campaign tools return a `job_id` immediately and `get_campaign_status` reaches `done`
 - No DB connection strings in the MCP package (HTTP only)

@@ -509,6 +509,75 @@ class ReachCTClient:
             ),
         }
 
+    # ── Gmail draft campaigns (company databases; drafts only, never sent) ────
+
+    def gmail_status(self) -> dict:
+        """Is a Gmail mailbox connected for this user? (Tokens are never exposed.)"""
+        st = self._request("GET", "/api/gmail/status")
+        return {"configured": st.get("configured"), "connected": st.get("connected"),
+                "gmail_email": st.get("gmail_email")}
+
+    def preview_campaign(self, database_id: int) -> dict:
+        return self._request("GET", f"/api/campaigns/preview?database_id={int(database_id)}")
+
+    def draft_campaign_template(self, database_id: int, brief: str) -> dict:
+        return self._request("POST", "/api/campaigns/draft-template",
+                             json={"database_id": int(database_id), "brief": brief})
+
+    def create_gmail_drafts(
+        self,
+        database_id: int,
+        mode: str = "template",
+        subject: str = "",
+        body: str = "",
+        instructions: str = "",
+        name: str = "",
+        wait_s: int | None = None,
+    ) -> dict:
+        """Start a draft campaign. Returns job_id immediately (default wait_s=0); poll
+        get_campaign_status. Personalized campaigns take about 3-6s per row."""
+        started = self._request("POST", "/api/campaigns", json={
+            "database_id": int(database_id), "mode": mode, "subject": subject, "body": body,
+            "instructions": instructions, "name": name,
+        })
+        wait = self._default_wait(wait_s)
+        if wait <= 0:
+            return {**started, "pending": True,
+                    "hint": "Drafts are being created. Call get_campaign_status(job_id) until done is true; "
+                            "a pending status is not a failure."}
+        return self.get_campaign_status(job_id=started["job_id"], campaign_id=started["campaign_id"], wait_s=wait)
+
+    def get_campaign_status(
+        self,
+        job_id: str | None = None,
+        campaign_id: int | None = None,
+        wait_s: int | None = None,
+    ) -> dict:
+        """Poll a draft campaign. Waits up to wait_s (default 25s) for it to finish; returns
+        the live counters and, once finished, the Gmail drafts link."""
+        if not job_id and not campaign_id:
+            raise RuntimeError("job_id or campaign_id is required")
+        if job_id:
+            try:
+                job = self._poll_job(f"/api/campaigns/jobs/{job_id}", self._poll_slice(wait_s))
+                campaign_id = campaign_id or job.get("campaign_id")
+            except RuntimeError as e:
+                if "404" not in str(e) or not campaign_id:
+                    raise
+        status = self._request("GET", f"/api/campaigns/{int(campaign_id)}")
+        done = bool(status.get("done"))
+        return {**status, "pending": not done,
+                **({} if done else {"hint": "Still creating drafts. Call get_campaign_status again."})}
+
+    def list_campaigns(self) -> dict:
+        rows = self._request("GET", "/api/campaigns") or []
+        slim = [{"id": c.get("id"), "name": c.get("name"), "mode": c.get("mode"), "status": c.get("status"),
+                 "source_database": c.get("source_database_name"), "recipients": c.get("contact_count"),
+                 "drafts_created": c.get("draft_count"), "failed": c.get("failed_count"),
+                 "skipped": c.get("skipped_count"), "created_at": str(c.get("created_at") or "")}
+                for c in rows if c.get("mode")]
+        return {"campaigns": slim, "total": len(slim)}
+
     def _await_or_pending(
         self,
         kind: str,

@@ -263,6 +263,75 @@ def enrich_database(
     return _dump(result)
 
 
+@mcp.tool()
+def gmail_status() -> str:
+    """Check whether the user has connected Gmail (needed for draft campaigns).
+
+    If connected is false, the user must click Connect Gmail in ReachCT Settings —
+    this cannot be done through MCP. Gmail tokens are never exposed here.
+    """
+    return _dump(_client().gmail_status())
+
+
+@mcp.tool()
+def preview_campaign(database_id: int) -> str:
+    """Count the rows of a COMPANY database that can receive a draft (rows with an email),
+    plus the per-mode limits. Call before create_gmail_drafts."""
+    return _dump(_client().preview_campaign(database_id))
+
+
+@mcp.tool()
+def draft_campaign_template(database_id: int, brief: str) -> str:
+    """Have ReachAI write one reusable email (subject + HTML body with {{merge tags}}) for a
+    company database. Nothing is created or sent — show it to the user, then pass the
+    approved text to create_gmail_drafts(mode='template')."""
+    if not brief or not brief.strip():
+        return _dump({"error": "brief is required (what the email is for, offer, tone, language)"})
+    return _dump(_client().draft_campaign_template(database_id, brief))
+
+
+@mcp.tool()
+def create_gmail_drafts(
+    database_id: int,
+    mode: str = "template",
+    subject: str = "",
+    body: str = "",
+    instructions: str = "",
+    name: str = "",
+    wait_s: int = 0,
+) -> str:
+    """Create Gmail DRAFTS (never sent) in the user's connected Gmail, one per company-database
+    row that has an email. Returns job_id immediately; poll get_campaign_status.
+
+    mode='template': subject + body (HTML) required; identical email for every recipient,
+      {{company}} / {{city}} / any column name merge tags are filled per row.
+    mode='personalized': instructions required — ReachAI (Claude) writes each row's email
+      server-side from that row's data; subject/body are optional examples. Max 50 recipients,
+      about 3-6s per row, uses Claude credit.
+    Get the user's go-ahead on database, mode and wording first. Gmail tokens never leave the server.
+    """
+    return _dump(_client().create_gmail_drafts(
+        database_id=database_id, mode=mode or "template", subject=subject, body=body,
+        instructions=instructions, name=name, wait_s=wait_s))
+
+
+@mcp.tool()
+def get_campaign_status(job_id: str = "", campaign_id: int = 0, wait_s: int = 25) -> str:
+    """Poll a draft campaign started by create_gmail_drafts. Pass job_id (or campaign_id —
+    works even after a server restart). Waits up to wait_s (default 25s) per call; keep calling
+    while pending is true. When done, shows created/failed/skipped counts and drafts_url."""
+    if not (job_id or "").strip() and not campaign_id:
+        return _dump({"error": "job_id or campaign_id is required"})
+    return _dump(_client().get_campaign_status(
+        job_id=(job_id or "").strip() or None, campaign_id=campaign_id or None, wait_s=wait_s))
+
+
+@mcp.tool()
+def list_campaigns() -> str:
+    """List the user's Gmail draft campaigns (mode, status, counts)."""
+    return _dump(_client().list_campaigns())
+
+
 def main() -> None:
     mcp.run()
 

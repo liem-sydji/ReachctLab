@@ -754,7 +754,10 @@ from ai_tools import (
     tool_list_databases, tool_get_database_contents, tool_get_database_stats,
     tool_pull_from_database, tool_save_to_database, tool_create_database,
     tool_search_google_maps,
+    tool_list_company_databases, tool_pull_rows, tool_draft_campaign_template,
+    tool_create_gmail_drafts, tool_get_campaign_status,
 )
+from starlette.concurrency import run_in_threadpool
 
 REACHAI_TOOLS = [
     {
@@ -829,6 +832,64 @@ REACHAI_TOOLS = [
             "required": ["query", "city", "country"]
         }
     },
+    {
+        "name": "list_company_databases",
+        "description": "List the user's company databases (not LinkedIn) with total rows and how many rows have an email, i.e. how many Gmail drafts a campaign could create.",
+        "input_schema": {"type": "object", "properties": {}, "required": []}
+    },
+    {
+        "name": "pull_rows",
+        "description": "Read rows from a company database (with entry_id). Use to understand the data before writing a campaign. Returns rows with an email by default, max 50.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "db_id":           {"type": "integer"},
+                "limit":           {"type": "integer", "description": "Max rows, default 25, max 50"},
+                "only_with_email": {"type": "boolean", "description": "Default true"}
+            },
+            "required": ["db_id"]
+        }
+    },
+    {
+        "name": "draft_campaign_template",
+        "description": "Write ONE reusable email (subject + HTML body with {{merge tags}} like {{company}}, {{city}}) for a company database from a short brief. Show the result to the user and get approval before creating drafts. Nothing is created or sent by this tool.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "db_id": {"type": "integer"},
+                "brief": {"type": "string", "description": "What the email is for, the offer, the tone, the language"}
+            },
+            "required": ["db_id", "brief"]
+        }
+    },
+    {
+        "name": "create_gmail_drafts",
+        "description": "Create Gmail DRAFTS (never sent) in the user's connected Gmail, one per company row that has an email. Runs in the background and returns a job_id immediately. mode='template': same subject/body for everyone (merge tags allowed). mode='personalized': ReachAI writes each email from that row's data; pass 'instructions' (max 50 recipients). ONLY call after the user has confirmed the database, mode and wording.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "db_id":        {"type": "integer"},
+                "mode":         {"type": "string", "enum": ["template", "personalized"]},
+                "subject":      {"type": "string", "description": "template: required. personalized: optional example"},
+                "body":         {"type": "string", "description": "HTML. template: required. personalized: optional example to follow"},
+                "instructions": {"type": "string", "description": "personalized only: what each email should say/achieve"},
+                "name":         {"type": "string", "description": "Optional campaign name"}
+            },
+            "required": ["db_id", "mode"]
+        }
+    },
+    {
+        "name": "get_campaign_status",
+        "description": "Check a Gmail draft campaign: pass the job_id from create_gmail_drafts (or a campaign_id). Reports created/failed/skipped counts and whether it is done, with the Gmail drafts link.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "job_id":      {"type": "string"},
+                "campaign_id": {"type": "integer"}
+            },
+            "required": []
+        }
+    },
 ]
 
 REACHAI_SYSTEM = """You are ReachAI, an intelligent assistant built into ReachCT — a B2B contact intelligence platform.
@@ -850,6 +911,14 @@ Guidelines:
 - Keep responses short unless the user asks for detail.
 - When saving search results to a database, only save: name, email, phone, website, city, country, company_type. Never include run_id, maps_url, or other internal fields.
 - If a database is empty (0 rows), suggest what columns to add before saving data to it.
+
+Gmail draft campaigns (company databases only):
+- Flow: list_company_databases -> (optionally pull_rows) -> agree the wording with the user -> create_gmail_drafts -> get_campaign_status.
+- ReachCT only ever creates Gmail DRAFTS in the user's connected Gmail. Nothing is sent; the user reviews and sends from Gmail. Say so.
+- Two modes: 'template' (one email, same for every recipient, merge tags allowed) and 'personalized' (ReachAI writes each email from the row's data; max 50 recipients per campaign, slower and costs more).
+- Use draft_campaign_template to propose wording, show it to the user, and WAIT for their OK. Never call create_gmail_drafts until the user has confirmed the database, the mode and the text/instructions.
+- create_gmail_drafts returns a job_id at once. Tell the user it is running, then call get_campaign_status when they ask or after a short moment. Never claim drafts exist until status shows them created.
+- If Gmail is not connected the tool errors: tell the user to click Connect Gmail in Settings. Rows without an email are skipped automatically; mention the count.
 """
 
 class ReachAIRequest(BaseModel):
@@ -912,6 +981,24 @@ async def reachai_chat(body: ReachAIRequest, authorization: str = Header(default
                     result = tool_save_to_database(user_id, tool_input["db_id"], tool_input["rows"])
                 elif tool_name == "create_database":
                     result = tool_create_database(user_id, tool_input["name"])
+                elif tool_name == "list_company_databases":
+                    result = await run_in_threadpool(tool_list_company_databases, user_id)
+                elif tool_name == "pull_rows":
+                    result = await run_in_threadpool(
+                        tool_pull_rows, user_id, tool_input["db_id"],
+                        tool_input.get("limit", 25), tool_input.get("only_with_email", True))
+                elif tool_name == "draft_campaign_template":
+                    result = await run_in_threadpool(
+                        tool_draft_campaign_template, user_id, tool_input["db_id"], tool_input.get("brief", ""))
+                elif tool_name == "create_gmail_drafts":
+                    result = await run_in_threadpool(
+                        tool_create_gmail_drafts, user_id, tool_input["db_id"], tool_input["mode"],
+                        tool_input.get("subject", ""), tool_input.get("body", ""),
+                        tool_input.get("instructions", ""), tool_input.get("name", ""))
+                elif tool_name == "get_campaign_status":
+                    result = await run_in_threadpool(
+                        tool_get_campaign_status, user_id, tool_input.get("job_id", ""),
+                        tool_input.get("campaign_id", 0))
                 elif tool_name == "search_google_maps":
                     search_result = {}
                     def run_search():
@@ -1096,11 +1183,12 @@ def list_campaigns_endpoint(authorization: str = Header(default=None)):
 
 
 class CreateCampaignRequest(BaseModel):
-    name:        str = ""
-    mode:        str = "template"
-    database_id: int
-    subject:     str
-    body:        str
+    name:         str = ""
+    mode:         str = "template"       # template | personalized
+    database_id:  int
+    subject:      str = ""               # template: required. personalized: optional example
+    body:         str = ""
+    instructions: str = ""               # personalized: what ReachAI should write
 
 
 def _campaign_database(db_id: int, user_id: int) -> dict:
@@ -1121,18 +1209,20 @@ def campaign_preview(database_id: int, authorization: str = Header(default=None)
 
 @app.post("/api/campaigns")
 def create_campaign_endpoint(body: CreateCampaignRequest, authorization: str = Header(default=None)):
-    """Template campaign: one Gmail draft per company-database row with an email.
+    """One Gmail draft per company-database row with an email (never sent).
+    template: same email for everyone. personalized: ReachAI writes each row's email server-side.
     Returns immediately with a job_id; poll /api/campaigns/jobs/{job_id}."""
     user = get_current_user(authorization)
     db   = _campaign_database(body.database_id, int(user["sub"]))
     name = body.name.strip() or f"{db.get('name') or 'Campaign'} - {datetime.utcnow():%Y-%m-%d %H:%M}"
     try:
         job = campaigns_service.start_campaign(int(user["sub"]), name=name, mode=body.mode,
-                                               database=db, subject=body.subject, body=body.body)
+                                               database=db, subject=body.subject, body=body.body,
+                                               instructions=body.instructions)
     except campaigns_service.CampaignError as e:
         raise HTTPException(status_code=e.status, detail=e.message)
-    return {"job_id": job["job_id"], "campaign_id": job["campaign_id"], "total": job["total"],
-            "skipped": job["skipped"], "status": job["status"]}
+    return {"job_id": job["job_id"], "campaign_id": job["campaign_id"], "mode": job["mode"],
+            "total": job["total"], "skipped": job["skipped"], "status": job["status"]}
 
 
 @app.get("/api/campaigns/jobs/{job_id}")
@@ -1144,6 +1234,21 @@ def campaign_job_status(job_id: str, authorization: str = Header(default=None)):
     return job
 
 
+class DraftTemplateRequest(BaseModel):
+    database_id: int
+    brief:       str
+
+
+@app.post("/api/campaigns/draft-template")
+def campaign_draft_template(body: DraftTemplateRequest, authorization: str = Header(default=None)):
+    """ReachAI writes one reusable subject/body (with {{merge tags}}) for a company database."""
+    user = get_current_user(authorization)
+    try:
+        return campaigns_service.draft_template_for(int(user["sub"]), body.database_id, body.brief)
+    except campaigns_service.CampaignError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
+
+
 @app.get("/api/campaigns/{campaign_id}/drafts")
 def campaign_drafts(campaign_id: int, authorization: str = Header(default=None)):
     user   = get_current_user(authorization)
@@ -1151,6 +1256,16 @@ def campaign_drafts(campaign_id: int, authorization: str = Header(default=None))
     if drafts is None:
         raise HTTPException(status_code=404, detail="Campaign not found")
     return drafts
+
+
+@app.get("/api/campaigns/{campaign_id}")
+def campaign_status(campaign_id: int, authorization: str = Header(default=None)):
+    """Saved campaign summary plus the live job if this server still has it."""
+    user = get_current_user(authorization)
+    try:
+        return campaigns_service.get_status(int(user["sub"]), campaign_id=campaign_id)
+    except campaigns_service.CampaignError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
 
 @app.delete("/api/campaigns/{campaign_id}")
 def delete_campaign(campaign_id: int, authorization: str = Header(default=None)):
