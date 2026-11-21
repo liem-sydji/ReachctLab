@@ -10,9 +10,21 @@ HTTP-only Model Context Protocol server for ReachCT. External LLMs (Claude Deskt
 | `reachct` | Start URL scrape → returns `job_id` quickly |
 | `get_job_status` | Poll a maps/urls job until `done` (then optional save) |
 | `create_database` | Create a personal DB before saving |
-| `list_databases` | List DBs with id / name / entry counts |
-| `pull_from_database` | Tabular read of saved rows |
+| `list_databases` | List DBs with id / name / entry counts / columns |
+| `pull_from_database` | Tabular read **including entry `id`** |
 | `save_to_database` | Insert rows into an existing DB |
+| `delete_rows` | Delete rows by entry id (after you identify duplicates) |
+| `update_row` | Patch cell fields on one row |
+| `add_row_comment` | Row note via a `comments` column |
+| `add_columns` / `reorder_columns` / `set_columns` | Column schema / order |
+| `rename_column` / `delete_column` | Rename or drop a column |
+| `enrich_database` | Scrape row websites or pull from shared company pool |
+
+### Duplicates & comments
+
+ReachCT does **not** auto-detect duplicates. Typical flow: `pull_from_database` → compare rows → `delete_rows` with the entry ids to drop.
+
+**Comments:** there are no sticky cell notes and no database-level description field. `add_row_comment` writes ordinary spreadsheet values into a `comments` column (created if missing).
 
 ### Long scrapes (Claude Desktop / Cursor)
 

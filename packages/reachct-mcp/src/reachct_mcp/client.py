@@ -249,33 +249,265 @@ class ReachCTClient:
         dbs = self._request("GET", "/api/databases")
         rows = []
         for db in dbs or []:
+            cols = db.get("columns") or []
+            if not isinstance(cols, list):
+                cols = []
             rows.append({
                 "id": db.get("id"),
                 "name": db.get("name"),
                 "kind": db.get("kind"),
                 "role": db.get("role"),
                 "entry_count": int(db.get("entry_count") or 0),
+                "columns": cols,
                 "created_at": str(db.get("created_at") or ""),
             })
         table = self.to_table(
-            rows,
-            ["id", "name", "kind", "role", "entry_count", "created_at"],
+            [{**r, "columns": ", ".join(r["columns"])} for r in rows],
+            ["id", "name", "kind", "role", "entry_count", "columns", "created_at"],
         )
         return {"databases": rows, **table}
 
+    def get_database(self, database_id: int) -> dict:
+        for db in self.list_databases().get("databases") or []:
+            if int(db["id"]) == int(database_id):
+                return db
+        raise RuntimeError(f"Database {database_id} not found or not accessible")
+
     def pull_from_database(self, database_id: int) -> dict:
-        try:
-            return self._request("GET", f"/api/mcp/databases/{database_id}/table")
-        except RuntimeError:
-            entries = self._request("GET", f"/api/databases/{database_id}/entries")
-            return self.to_table(entries or [])
+        """Return rows including entry `id` so callers can delete/update duplicates."""
+        db = self.get_database(database_id)
+        entries = self._request("GET", f"/api/databases/{database_id}/entries")
+        col_order = list(db.get("columns") or [])
+        rows = []
+        extras: list[str] = []
+        for e in entries or []:
+            data = e.get("data") if isinstance(e.get("data"), dict) else {}
+            row = {"id": e.get("id"), **{k: data.get(k, "") for k in col_order}}
+            for k, v in (data or {}).items():
+                if k not in row:
+                    row[k] = v if v is not None else ""
+                    if k not in extras:
+                        extras.append(k)
+            rows.append(row)
+        columns = ["id"] + col_order + [c for c in extras if c not in col_order]
+        # Fill missing keys for stable markdown
+        for r in rows:
+            for c in columns:
+                r.setdefault(c, "")
+        table = self.to_table(rows, columns)
+        return {
+            "database_id": database_id,
+            "database_name": db.get("name"),
+            "columns": columns,
+            **table,
+            "hint": (
+                "Use the `id` column for delete_rows / update_row / add_row_comment. "
+                "To remove duplicates: compare rows here, then delete_rows with the "
+                "entry ids you want removed — never delete without confirming ids."
+            ),
+        }
 
     def save_to_database(self, database_id: int, rows: list[dict]) -> dict:
+        cleaned = []
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            cleaned.append({k: v for k, v in row.items() if k != "id"})
         return self._request(
             "POST",
             "/api/databases/add-rows",
-            json={"db_id": database_id, "rows": rows},
+            json={"db_id": database_id, "rows": cleaned},
         )
+
+    def delete_rows(self, database_id: int, entry_ids: list[int]) -> dict:
+        if not entry_ids:
+            raise RuntimeError("entry_ids is required — pull_from_database first and pick ids to delete")
+        deleted, missing = [], []
+        for eid in entry_ids:
+            try:
+                self._request("DELETE", f"/api/databases/{database_id}/entries/{int(eid)}")
+                deleted.append(int(eid))
+            except RuntimeError as e:
+                if "404" in str(e):
+                    missing.append(int(eid))
+                else:
+                    raise
+        return {
+            "database_id": database_id,
+            "deleted": deleted,
+            "missing": missing,
+            "deleted_count": len(deleted),
+        }
+
+    def update_row(self, database_id: int, entry_id: int, fields: dict) -> dict:
+        if not fields:
+            raise RuntimeError("fields is required")
+        clean = {k: v for k, v in fields.items() if k not in ("id", "company_id")}
+        row = self._request(
+            "PATCH",
+            f"/api/databases/{database_id}/entries/{entry_id}",
+            json={"data": clean},
+        )
+        return {"database_id": database_id, "entry_id": entry_id, "entry": row}
+
+    def add_row_comment(self, database_id: int, entry_id: int, comment: str) -> dict:
+        """Row note via a normal `comments` column (ReachCT has no separate note store)."""
+        text = (comment or "").strip()
+        if not text:
+            raise RuntimeError("comment text is required")
+        db = self.get_database(database_id)
+        cols = list(db.get("columns") or [])
+        if "comments" not in cols:
+            cols.append("comments")
+            self.set_columns(database_id, cols)
+        updated = self.update_row(database_id, entry_id, {"comments": text})
+        return {
+            **updated,
+            "note": (
+                "ReachCT has no cell-sticky notes or DB description field. "
+                "Comments are stored as the row's `comments` column value."
+            ),
+        }
+
+    def set_columns(self, database_id: int, columns: list[str]) -> dict:
+        """Replace column list / order (same as UI drag-reorder + persist)."""
+        cols = [c.strip() for c in columns if isinstance(c, str) and c.strip()]
+        if not cols:
+            raise RuntimeError("columns must be a non-empty list")
+        updated = self._request(
+            "PUT",
+            f"/api/databases/{database_id}/columns",
+            json={"columns": cols},
+        )
+        return {
+            "database_id": database_id,
+            "columns": (updated or {}).get("columns") or cols,
+        }
+
+    def add_columns(self, database_id: int, columns: list[str]) -> dict:
+        db = self.get_database(database_id)
+        existing = list(db.get("columns") or [])
+        added = []
+        for c in columns or []:
+            name = (c or "").strip()
+            if name and name not in existing:
+                existing.append(name)
+                added.append(name)
+        if not added:
+            return {"database_id": database_id, "columns": existing, "added": []}
+        result = self.set_columns(database_id, existing)
+        return {**result, "added": added}
+
+    def reorder_columns(self, database_id: int, columns: list[str]) -> dict:
+        """Reorder columns. Pass the full desired order (must include existing names)."""
+        db = self.get_database(database_id)
+        current = list(db.get("columns") or [])
+        ordered = [c.strip() for c in columns if isinstance(c, str) and c.strip()]
+        if not ordered:
+            raise RuntimeError("columns order is required")
+        # Keep any current columns omitted from the new order at the end (non-destructive).
+        for c in current:
+            if c not in ordered:
+                ordered.append(c)
+        return self.set_columns(database_id, ordered)
+
+    def rename_column(self, database_id: int, old_name: str, new_name: str) -> dict:
+        old_name = (old_name or "").strip()
+        new_name = (new_name or "").strip()
+        if not old_name or not new_name:
+            raise RuntimeError("old_name and new_name are required")
+        result = self._request(
+            "POST",
+            f"/api/databases/{database_id}/rename-column",
+            json={"old_name": old_name, "new_name": new_name},
+        )
+        return {"database_id": database_id, "old_name": old_name, "new_name": new_name, **(result or {})}
+
+    def delete_column(self, database_id: int, column_name: str) -> dict:
+        column_name = (column_name or "").strip()
+        if not column_name:
+            raise RuntimeError("column_name is required")
+        result = self._request(
+            "DELETE",
+            f"/api/databases/{database_id}/columns/{column_name}",
+        )
+        return {"database_id": database_id, "column_name": column_name, **(result or {})}
+
+    def enrich_database(
+        self,
+        database_id: int,
+        mode: str = "scrape_websites",
+        company_type: str = "Company",
+        city: Optional[str] = None,
+        country: Optional[str] = None,
+        queries: Optional[list[str]] = None,
+        cities: Optional[list[str]] = None,
+        countries: Optional[list[str]] = None,
+        max_urls: int = 25,
+        wait_s: int = 0,
+    ) -> dict:
+        """Enrich an existing DB — scrape row websites or pull from the shared company pool."""
+        mode_l = (mode or "scrape_websites").strip().lower()
+        if mode_l in ("pull_shared", "pull", "shared"):
+            result = self._request(
+                "POST",
+                f"/api/databases/{database_id}/pull",
+                json={
+                    "queries": queries or [],
+                    "cities": cities or ([] if not city else [city]),
+                    "countries": countries or ([] if not country else [country]),
+                },
+            )
+            return {
+                "database_id": database_id,
+                "mode": "pull_shared",
+                **(result or {}),
+                "hint": "Rows inserted from the shared ReachCT company pool (same as UI Pull).",
+            }
+
+        if mode_l not in ("scrape_websites", "scrape", "websites", "url", "urls"):
+            raise RuntimeError("mode must be 'scrape_websites' or 'pull_shared'")
+
+        pulled = self.pull_from_database(database_id)
+        urls: list[str] = []
+        seen = set()
+        for row in pulled.get("rows") or []:
+            site = (row.get("website") or "").strip()
+            if not site:
+                continue
+            if not site.startswith("http"):
+                site = "https://" + site
+            key = site.rstrip("/").lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            urls.append(site)
+            if len(urls) >= max(1, min(int(max_urls), 50)):
+                break
+        if not urls:
+            return {
+                "database_id": database_id,
+                "mode": "scrape_websites",
+                "error": "No website values found on rows — add websites first or use mode=pull_shared",
+            }
+        started = self.reachct(
+            urls=urls,
+            company_type=company_type or "Company",
+            city=city,
+            country=country,
+            database_id=database_id,
+            wait_s=wait_s,
+        )
+        return {
+            **started,
+            "mode": "scrape_websites",
+            "database_id": database_id,
+            "urls_queued": urls,
+            "hint": (
+                started.get("hint")
+                or "Enrich scrape finished or still running — use get_job_status if pending."
+            ),
+        }
 
     def _await_or_pending(
         self,

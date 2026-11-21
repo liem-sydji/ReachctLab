@@ -79,9 +79,36 @@ python -m reachct_mcp
 # stdio MCP server should start with no traceback
 ```
 
+## 6. Manage tools (delete / columns / comments)
+
+```bash
+python - <<'PY'
+from reachct_mcp.client import ReachCTClient
+c = ReachCTClient()
+db = c.create_database("MCP Manage Smoke")
+db_id = db["id"]
+c.save_to_database(db_id, [
+    {"name": "Acme", "email": "a@acme.test", "website": "https://example.com"},
+    {"name": "Acme", "email": "a@acme.test", "website": "https://example.com"},
+])
+pulled = c.pull_from_database(db_id)
+ids = [r["id"] for r in pulled["rows"]]
+print("ids", ids)
+# Keep first, delete duplicate
+print(c.delete_rows(db_id, [ids[1]]))
+print(c.add_columns(db_id, ["priority"]))
+print(c.reorder_columns(db_id, ["name", "email", "priority", "website"]))
+print(c.add_row_comment(db_id, ids[0], "Kept after dedupe"))
+print(c.pull_from_database(db_id)["markdown"])
+# enrich: pull_shared (filters) or scrape_websites (async — poll get_job_status)
+# print(c.enrich_database(db_id, mode="pull_shared", cities=["Valencia"], countries=["Spain"]))
+PY
+```
+
 ## Pass criteria
 
 - `/api/auth/me` accepts the API key
 - `list_databases` / `create_database` / `save_to_database` / `pull_from_database` round-trip
+- `delete_rows` / `add_columns` / `reorder_columns` / `add_row_comment` work
 - `python -m reachct_mcp` stays up on stdio
 - No DB connection strings in the MCP package (HTTP only)
