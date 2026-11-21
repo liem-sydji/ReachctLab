@@ -5,6 +5,7 @@ import { API } from "../styles.js";
 import DashboardLeftPanel from "../components/DashboardLeftPanel.jsx";
 import { PageTransition } from "../components/ui/index.js";
 import { SettingsIcon } from "../components/icons.jsx";
+import GmailConnect from "../components/GmailConnect.jsx";
 
 function mcpSnippet(apiUrl, apiKey) {
   const key = apiKey || "YOUR_REACHCT_API_KEY";
@@ -118,7 +119,7 @@ export default function SettingsPage() {
             }}>Settings</h1>
           </div>
           <p style={{ color: "#666", fontSize: 13, marginTop: 0, marginBottom: 28, fontFamily: "var(--font-body)" }}>
-            API key for MCP clients (Claude Desktop, ChatGPT, Cursor).
+            API key for MCP clients (Claude Desktop, ChatGPT, Cursor) and the Gmail mailbox for campaigns.
           </p>
 
           {error && (
@@ -172,6 +173,8 @@ export default function SettingsPage() {
                   </p>
                 )}
               </section>
+
+              <GmailConnect token={token} layout="settings" returnTo="settings" />
 
               <section className="settings-card" style={{ marginBottom: 24 }}>
                 <h2 className="settings-card__title">MCP setup</h2>

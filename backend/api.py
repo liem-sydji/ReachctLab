@@ -14,7 +14,7 @@ if sys.platform == "win32":
 
 from fastapi import FastAPI, HTTPException, Header, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
 from database import (
@@ -947,6 +947,106 @@ try:
     init_campaigns_tables()
 except Exception as e:
     print(f"⚠️  Campaign table init: {e}")
+
+
+# ── Connect Gmail (separate from Sign-In) ─────────────────────────────────────
+import gmail_oauth
+from database import (init_oauth_tokens_table, upsert_oauth_token,
+                      get_oauth_token, delete_oauth_token)
+
+try:
+    init_oauth_tokens_table()
+except Exception as e:
+    print(f"⚠️  OAuth token table init: {e}")
+
+
+@app.get("/api/gmail/connect")
+def gmail_connect(return_to: str = "settings", authorization: str = Header(default=None)):
+    user    = get_current_user(authorization)
+    missing = gmail_oauth.missing_config()
+    if missing:
+        raise HTTPException(status_code=503,
+            detail=f"Gmail connect is not configured. Missing env: {', '.join(missing)}")
+    existing = get_oauth_token(int(user["sub"]), gmail_oauth.PROVIDER)
+    return {"url": gmail_oauth.build_auth_url(int(user["sub"]), first_connect=not existing,
+                                              return_to=return_to)}
+
+
+@app.get("/api/gmail/callback")
+def gmail_callback(code: str = "", state: str = "", error: str = ""):
+    """Google redirects the browser here. Always answers with a redirect to the frontend
+    carrying ?gmail=connected or ?gmail=error&reason=… — never tokens."""
+    try:
+        user_id, return_to = gmail_oauth.read_state(state)
+    except ValueError:
+        return RedirectResponse(gmail_oauth.return_url("settings", gmail="error", reason="invalid_state"))
+
+    def fail(reason: str):
+        return RedirectResponse(gmail_oauth.return_url(return_to, gmail="error", reason=reason))
+
+    if error:
+        return fail(error)
+    if not code:
+        return fail("missing_code")
+    if gmail_oauth.missing_config():
+        return fail("not_configured")
+
+    try:
+        tokens = gmail_oauth.exchange_code(code)
+    except Exception as e:
+        print(f"⚠️  Gmail connect: {e}")
+        return fail("token_exchange")
+
+    granted = (tokens.get("scope") or "").split()
+    if gmail_oauth.GMAIL_COMPOSE not in granted:
+        return fail("compose_scope_not_granted")
+
+    try:
+        gmail_email = gmail_oauth.email_from_id_token(tokens.get("id_token"))
+    except Exception as e:
+        print(f"⚠️  Gmail connect: {e}")
+        return fail("no_email")
+
+    refresh  = tokens.get("refresh_token")
+    existing = get_oauth_token(user_id, gmail_oauth.PROVIDER)
+    if not refresh and not (existing and existing.get("refresh_token_enc")
+                            and existing.get("gmail_email") == gmail_email):
+        return fail("no_refresh_token")
+
+    upsert_oauth_token(
+        user_id, gmail_oauth.PROVIDER, gmail_email,
+        gmail_oauth.encrypt(refresh),
+        gmail_oauth.encrypt(tokens.get("access_token")),
+        gmail_oauth.expires_at(tokens),
+        " ".join(granted),
+    )
+    return RedirectResponse(gmail_oauth.return_url(return_to, gmail="connected"))
+
+
+@app.get("/api/gmail/status")
+def gmail_status(authorization: str = Header(default=None)):
+    user = get_current_user(authorization)
+    row  = get_oauth_token(int(user["sub"]), gmail_oauth.PROVIDER)
+    return {
+        "configured":   not gmail_oauth.missing_config(),
+        "connected":    bool(row and row.get("refresh_token_enc")),
+        "gmail_email":  row.get("gmail_email") if row else None,
+        "scopes":       (row.get("scopes") or "").split() if row else [],
+        "connected_at": row.get("connected_at") if row else None,
+    }
+
+
+@app.delete("/api/gmail/disconnect")
+def gmail_disconnect(authorization: str = Header(default=None)):
+    user    = get_current_user(authorization)
+    user_id = int(user["sub"])
+    row     = get_oauth_token(user_id, gmail_oauth.PROVIDER)
+    if not row:
+        return {"disconnected": False, "revoked": False}
+    revoked = gmail_oauth.revoke(gmail_oauth.decrypt(row.get("refresh_token_enc"))
+                                 or gmail_oauth.decrypt(row.get("access_token_enc")))
+    delete_oauth_token(user_id, gmail_oauth.PROVIDER)
+    return {"disconnected": True, "revoked": revoked}
 
 
 @app.get("/api/campaigns")

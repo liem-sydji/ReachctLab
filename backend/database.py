@@ -679,6 +679,93 @@ def init_campaigns_tables():
         conn.close()
 
 
+# ── OAuth tokens (Connect Gmail — separate from Sign-In) ─────────────────────
+# Token columns hold Fernet ciphertext only; plaintext tokens never touch the DB.
+
+def init_oauth_tokens_table():
+    conn = get_conn()
+    c    = conn.cursor()
+    try:
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS user_oauth_tokens (
+                id                      SERIAL PRIMARY KEY,
+                user_id                 INT REFERENCES users(id) ON DELETE CASCADE,
+                provider                TEXT NOT NULL,
+                gmail_email             TEXT,
+                refresh_token_enc       TEXT,
+                access_token_enc        TEXT,
+                access_token_expires_at TIMESTAMP,
+                scopes                  TEXT DEFAULT '',
+                connected_at            TIMESTAMP DEFAULT NOW(),
+                updated_at              TIMESTAMP DEFAULT NOW(),
+                UNIQUE (user_id, provider)
+            )
+        """)
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        print(f"⚠️  init_oauth_tokens_table: {e}")
+    finally:
+        conn.close()
+
+
+def upsert_oauth_token(user_id: int, provider: str, gmail_email: str,
+                       refresh_token_enc: str | None, access_token_enc: str | None,
+                       access_token_expires_at, scopes: str) -> dict:
+    """Insert or replace a user's token row. A None refresh token keeps the stored one
+    (Google omits refresh_token when re-consenting an already-granted mailbox)."""
+    conn = get_conn()
+    c    = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    try:
+        c.execute("""
+            INSERT INTO user_oauth_tokens
+                (user_id, provider, gmail_email, refresh_token_enc, access_token_enc,
+                 access_token_expires_at, scopes, connected_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+            ON CONFLICT (user_id, provider) DO UPDATE SET
+                gmail_email             = EXCLUDED.gmail_email,
+                refresh_token_enc       = COALESCE(EXCLUDED.refresh_token_enc, user_oauth_tokens.refresh_token_enc),
+                access_token_enc        = EXCLUDED.access_token_enc,
+                access_token_expires_at = EXCLUDED.access_token_expires_at,
+                scopes                  = EXCLUDED.scopes,
+                connected_at            = NOW(),
+                updated_at              = NOW()
+            RETURNING id, user_id, provider, gmail_email, scopes, connected_at
+        """, (user_id, provider, gmail_email, refresh_token_enc, access_token_enc,
+              access_token_expires_at, scopes))
+        row = dict(c.fetchone())
+        conn.commit()
+        return row
+    except Exception as e:
+        conn.rollback()
+        raise e
+    finally:
+        conn.close()
+
+
+def get_oauth_token(user_id: int, provider: str) -> dict | None:
+    conn = get_conn()
+    c    = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    c.execute("SELECT * FROM user_oauth_tokens WHERE user_id = %s AND provider = %s",
+              (user_id, provider))
+    row = c.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def delete_oauth_token(user_id: int, provider: str) -> bool:
+    conn = get_conn()
+    c    = conn.cursor()
+    try:
+        c.execute("DELETE FROM user_oauth_tokens WHERE user_id = %s AND provider = %s",
+                  (user_id, provider))
+        deleted = c.rowcount > 0
+        conn.commit()
+        return deleted
+    finally:
+        conn.close()
+
+
 def get_user_campaigns(user_id: int) -> list:
     conn = get_conn()
     c    = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)

@@ -5,37 +5,13 @@ import { API } from "../styles.js";
 import { MailIcon } from "../components/icons.jsx";
 import DashboardLeftPanel from "../components/DashboardLeftPanel.jsx";
 import { PageTransition } from "../components/ui/index.js";
+import GmailConnect from "../components/GmailConnect.jsx";
 
 function statusMeta(status) {
   const raw = String(status || "draft").toLowerCase();
   if (raw.includes("sent")) return { label: "Sent", cls: "sent" };
   if (raw.includes("schedul")) return { label: "Scheduled", cls: "scheduled" };
   return { label: "Draft", cls: "draft" };
-}
-
-function ConnectGmailCard() {
-  return (
-    <div style={{ display:"flex", alignItems:"center", justifyContent:"center", flex:1, padding:40 }}>
-      <div className="dash-connect-card">
-        <div className="dash-connect-card__mark" aria-hidden="true">
-          <MailIcon size={64} />
-        </div>
-        <h2 className="dash-connect-card__title">Connect Gmail</h2>
-        <p className="dash-connect-card__sub">
-          Gmail draft campaigns are coming soon. You will connect a Gmail account and
-          ReachCT will create drafts from your company databases.
-        </p>
-        <button
-          type="button"
-          className="btn-primary"
-          disabled
-          style={{ width:"100%", padding:"12px 0", opacity:0.5, cursor:"not-allowed" }}
-        >
-          Connect Gmail — coming soon
-        </button>
-      </div>
-    </div>
-  );
 }
 
 export default function MailCampaignsPage() {
@@ -91,11 +67,11 @@ export default function MailCampaignsPage() {
             <h1 style={{ fontFamily:"var(--font-display)", fontSize:26, fontWeight:800,
               color:"var(--cream)", letterSpacing:"-0.5px", margin:0 }}>Mail Campaigns</h1>
             <p style={{ color:"#444", fontSize:13, marginTop:4 }}>
-              Gmail draft campaigns — coming soon
+              Connect Gmail now — draft campaigns are coming next
             </p>
           </div>
 
-          <ConnectGmailCard />
+          <GmailConnect token={token} layout="campaigns" returnTo="campaigns" />
 
           {campaigns.length > 0 && (
             <>
