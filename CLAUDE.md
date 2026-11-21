@@ -18,7 +18,7 @@ Everyone contributes to a shared growing database. Every search adds companies. 
 e.g. searching "HR" saves `job_title = "HR"`, not "HR Business Partner at Diligens". The actual profile text goes in `profile_title`. This makes the shared contacts DB queryable by clean role names at scale.
 
 **No email guessing or SMTP verification in linkedin.py.**
-Was removed intentionally — SMTP verification was slow (up to 60s per company), unreliable, and produced unverified guesses anyway. Emails are now added manually via mailmeteor.com/tools/linkedin-email-finder. A verified email from Mailmeteor is worth more than 10 unverified guesses for Mailrelay campaign deliverability.
+Was removed intentionally — SMTP verification was slow (up to 60s per company), unreliable, and produced unverified guesses anyway. Emails are now added manually via mailmeteor.com/tools/linkedin-email-finder. A verified email from Mailmeteor is worth more than 10 unverified guesses for campaign deliverability.
 
 **Queue worker child threads must be daemon=False.**
 Railway's proxy closes upstream connections on client disconnect (HTTP 499). Daemon threads die with the parent — setting daemon=False lets scrape jobs run to completion even when the user closes their tab.

@@ -652,14 +652,13 @@ def set_db_columns(db_id: int, columns: list) -> dict | None:
         conn.close()
 
 
-# ── Mailrelay / Campaigns ─────────────────────────────────────────────────────
+# ── Campaigns ─────────────────────────────────────────────────────────────────
 
 def init_campaigns_tables():
-    """Create mailrelay_key column and campaigns table if not exists."""
+    """Create the campaigns table if it does not exist."""
     conn = get_conn()
     c    = conn.cursor()
     try:
-        c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS mailrelay_api_key TEXT DEFAULT ''")
         c.execute("""
             CREATE TABLE IF NOT EXISTS campaigns (
                 id              SERIAL PRIMARY KEY,
@@ -667,8 +666,6 @@ def init_campaigns_tables():
                 name            TEXT NOT NULL,
                 subject         TEXT DEFAULT '',
                 body            TEXT DEFAULT '',
-                mailrelay_group_id    INT,
-                mailrelay_campaign_id INT,
                 contact_count   INT DEFAULT 0,
                 status          TEXT DEFAULT 'draft',
                 created_at      TIMESTAMP DEFAULT NOW()
@@ -678,45 +675,6 @@ def init_campaigns_tables():
     except Exception as e:
         conn.rollback()
         print(f"⚠️  init_campaigns_tables: {e}")
-    finally:
-        conn.close()
-
-
-def save_mailrelay_key(user_id: int, api_key: str):
-    conn = get_conn()
-    c    = conn.cursor()
-    try:
-        c.execute("UPDATE users SET mailrelay_api_key = %s WHERE id = %s", (api_key, user_id))
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def get_mailrelay_key(user_id: int) -> str:
-    conn = get_conn()
-    c    = conn.cursor()
-    c.execute("SELECT mailrelay_api_key FROM users WHERE id = %s", (user_id,))
-    row = c.fetchone()
-    conn.close()
-    return (row[0] or "") if row else ""
-
-
-def create_campaign_record(user_id: int, name: str, subject: str, body: str,
-                            group_id: int, campaign_id: int, contact_count: int) -> dict:
-    conn = get_conn()
-    c    = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-    try:
-        c.execute("""
-            INSERT INTO campaigns (user_id, name, subject, body, mailrelay_group_id,
-                                   mailrelay_campaign_id, contact_count, status)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,'draft') RETURNING *
-        """, (user_id, name, subject, body, group_id, campaign_id, contact_count))
-        row = dict(c.fetchone())
-        conn.commit()
-        return row
-    except Exception as e:
-        conn.rollback()
-        raise e
     finally:
         conn.close()
 
