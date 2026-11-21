@@ -27,11 +27,15 @@ def scrape_urls(
     country: str,
     start: int = 0,
     end: int = 25,
-    poll_timeout_s: int = 900,
+    wait_s: int = 0,
 ) -> str:
-    """Discover company websites via Google Maps search (type/query + city + country).
+    """Start Google Maps company discovery (type/query + city + country).
 
-    Returns websites and company metadata so you can choose URLs for reachct().
+    Scrapes usually take several minutes. This tool returns a job_id quickly by
+    default (wait_s=0). Poll with get_job_status(kind='maps') until status=done.
+    A pending response is NOT a failure — keep polling.
+    Optional wait_s blocks this call (also REACHCT_MCP_WAIT_S); keep under ~60s
+    on Claude Desktop.
     """
     result = _client().scrape_urls(
         query=query,
@@ -39,7 +43,7 @@ def scrape_urls(
         country=country,
         start=start,
         end=end,
-        poll_timeout_s=poll_timeout_s,
+        wait_s=wait_s,
     )
     return _dump(result)
 
@@ -52,12 +56,14 @@ def reachct(
     country: Optional[str] = None,
     database_id: Optional[int] = None,
     database_name: Optional[str] = None,
-    poll_timeout_s: int = 900,
+    wait_s: int = 0,
 ) -> str:
-    """Scrape company websites and return tabular contact fields for outreach.
+    """Start scraping company websites into outreach contact rows.
 
-    Stable columns: name, email, phone, website, city, country, company_type.
-    Optionally create/save into a personal ReachCT database.
+    Returns job_id quickly by default. Poll get_job_status(kind='urls') until
+    done. Pass the same database_id/database_name into get_job_status to save
+    when finished (or call save_to_database yourself with the result rows).
+    Pending is not failure — scrapes often exceed one minute.
     """
     if not urls:
         return _dump({"error": "urls is required"})
@@ -68,7 +74,33 @@ def reachct(
         country=country,
         database_id=database_id,
         database_name=database_name,
-        poll_timeout_s=poll_timeout_s,
+        wait_s=wait_s,
+    )
+    return _dump(result)
+
+
+@mcp.tool()
+def get_job_status(
+    job_id: str,
+    kind: str = "urls",
+    wait_s: int = 25,
+    database_id: Optional[int] = None,
+    database_name: Optional[str] = None,
+) -> str:
+    """Poll a scrape job started by scrape_urls (kind='maps') or reachct (kind='urls').
+
+    Default wait_s=25 is a short slice safe for MCP hosts — call again while
+    status is queued/running/starting. When done, returns the markdown table;
+    optional database_* creates/saves rows then.
+    """
+    if not job_id or not str(job_id).strip():
+        return _dump({"error": "job_id is required"})
+    result = _client().get_job_status(
+        job_id=str(job_id).strip(),
+        kind=kind or "urls",
+        wait_s=wait_s,
+        database_id=database_id,
+        database_name=database_name,
     )
     return _dump(result)
 

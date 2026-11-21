@@ -15,6 +15,9 @@ pip install -e .
 # PowerShell
 $env:REACHCT_API_URL = "http://127.0.0.1:8000"   # or Railway URL
 $env:REACHCT_API_KEY = "rct_…"                    # from Settings
+# Optional: block inside one tool call (default 0 — return job_id immediately)
+# $env:REACHCT_MCP_WAIT_S = "0"
+# $env:REACHCT_MCP_POLL_SLICE_S = "25"
 ```
 
 ## 3. Auth check (HTTP)
@@ -41,16 +44,31 @@ print(c.pull_from_database(db["id"])["markdown"])
 PY
 ```
 
-Optional scrape (slow — needs Playwright workers on the API):
+Optional scrape (slow — needs Playwright on the API). Prefer start + poll:
 
 ```bash
 python - <<'PY'
 from reachct_mcp.client import ReachCTClient
+import time
 c = ReachCTClient()
-# Discovery
-print(c.scrape_urls("IT Company", "Berlin", "Germany", end=5)["websites"][:5])
-# Enrichment table — pass real URLs from discovery
-# print(c.reachct(["https://example.com"], company_type="IT Company", city="Berlin", country="Germany"))
+# Start (returns immediately with job_id)
+started = c.reachct(
+    ["https://example.com"],
+    company_type="Smoke Test",
+    city="Valencia",
+    country="Spain",
+    database_name="MCP Smoke Short",
+    wait_s=0,
+)
+print(started)
+job_id = started["job_id"]
+while True:
+    st = c.get_job_status(job_id, kind="urls", wait_s=20, database_name="MCP Smoke Short")
+    print(st.get("status"), st.get("pending"), st.get("total"), st.get("saved"))
+    if not st.get("pending"):
+        break
+print("rows", st.get("total"), "saved", st.get("saved"))
+print(c.list_databases()["markdown"])
 PY
 ```
 

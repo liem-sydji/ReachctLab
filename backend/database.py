@@ -382,12 +382,18 @@ def get_user_databases(user_id: int) -> list:
     """Get all databases owned by or shared with user."""
     conn = get_conn()
     c    = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    # entry_count is computed — user_databases has no such column. Without it, MCP/UI
+    # list views always show 0 and look "empty" even when rows exist.
     c.execute("""
-        SELECT ud.*, 'owner' as role
+        SELECT ud.*, 'owner' as role,
+               (SELECT COUNT(*) FROM user_database_entries e
+                WHERE e.database_id = ud.id)::int AS entry_count
         FROM user_databases ud
         WHERE ud.user_id = %s
         UNION
-        SELECT ud.*, udc.role
+        SELECT ud.*, udc.role,
+               (SELECT COUNT(*) FROM user_database_entries e
+                WHERE e.database_id = ud.id)::int AS entry_count
         FROM user_databases ud
         JOIN user_database_collaborators udc ON ud.id = udc.database_id
         WHERE udc.user_id = %s
