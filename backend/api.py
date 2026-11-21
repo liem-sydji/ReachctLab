@@ -1049,6 +1049,33 @@ def gmail_disconnect(authorization: str = Header(default=None)):
     return {"disconnected": True, "revoked": revoked}
 
 
+class GmailTestDraftRequest(BaseModel):
+    to: str
+    subject: str | None = None
+    body: str | None = None
+
+
+@app.post("/api/gmail/test-draft")
+def gmail_test_draft(req: GmailTestDraftRequest, authorization: str = Header(default=None)):
+    """Phase 1b smoke: create ONE draft (never sent) in the caller's connected Gmail."""
+    import html as _html
+    import gmail_client
+    user    = get_current_user(authorization)
+    subject = (req.subject or "").strip() or "ReachCT test draft"
+    body    = req.body if (req.body or "").strip() else "This draft was created by ReachCT to test the Gmail connection."
+    html    = "<div>" + _html.escape(body).replace("\r\n", "\n").replace("\n", "<br>") + "</div>"
+    try:
+        draft = gmail_client.create_draft(int(user["sub"]), req.to, subject, html)
+    except gmail_client.GmailError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
+    return {
+        **draft,
+        "to":        req.to.strip(),
+        "subject":   subject,
+        "drafts_url": f"https://mail.google.com/mail/u/{draft['gmail_email']}/#drafts",
+    }
+
+
 @app.get("/api/campaigns")
 def list_campaigns_endpoint(authorization: str = Header(default=None)):
     user = get_current_user(authorization)
