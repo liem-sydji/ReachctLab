@@ -671,6 +671,41 @@ def init_campaigns_tables():
                 created_at      TIMESTAMP DEFAULT NOW()
             )
         """)
+        # Gmail-draft campaigns. Additive only: the table is shared with prod, so older
+        # columns are left in place.
+        for ddl in (
+            "ADD COLUMN IF NOT EXISTS mode TEXT",
+            "ADD COLUMN IF NOT EXISTS source_database_id INT REFERENCES user_databases(id) ON DELETE SET NULL",
+            "ADD COLUMN IF NOT EXISTS source_database_name TEXT DEFAULT ''",
+            "ADD COLUMN IF NOT EXISTS template_subject TEXT DEFAULT ''",
+            "ADD COLUMN IF NOT EXISTS template_body TEXT DEFAULT ''",
+            "ADD COLUMN IF NOT EXISTS gmail_email TEXT",
+            "ADD COLUMN IF NOT EXISTS draft_count INT DEFAULT 0",
+            "ADD COLUMN IF NOT EXISTS failed_count INT DEFAULT 0",
+            "ADD COLUMN IF NOT EXISTS skipped_count INT DEFAULT 0",
+            "ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW()",
+        ):
+            c.execute(f"ALTER TABLE campaigns {ddl}")
+        # `mode` is NULL for pre-Gmail records; an earlier revision briefly defaulted it to 'template'.
+        c.execute("ALTER TABLE campaigns ALTER COLUMN mode DROP DEFAULT")
+        c.execute("UPDATE campaigns SET mode = NULL WHERE mode = 'template' AND gmail_email IS NULL")
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS campaign_drafts (
+                id               SERIAL PRIMARY KEY,
+                campaign_id      INT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+                contact_entry_id INT,
+                company_name     TEXT DEFAULT '',
+                to_email         TEXT DEFAULT '',
+                subject          TEXT DEFAULT '',
+                body             TEXT DEFAULT '',
+                gmail_draft_id   TEXT,
+                status           TEXT DEFAULT 'pending',
+                error            TEXT,
+                created_at       TIMESTAMP DEFAULT NOW(),
+                updated_at       TIMESTAMP DEFAULT NOW()
+            )
+        """)
+        c.execute("CREATE INDEX IF NOT EXISTS campaign_drafts_campaign_idx ON campaign_drafts(campaign_id)")
         conn.commit()
     except Exception as e:
         conn.rollback()
@@ -773,6 +808,129 @@ def get_user_campaigns(user_id: int) -> list:
     rows = c.fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+
+def create_campaign(user_id: int, name: str, mode: str, source_database_id: int,
+                    source_database_name: str, subject: str, body: str,
+                    gmail_email: str | None, contact_count: int) -> int:
+    conn = get_conn()
+    c    = conn.cursor()
+    try:
+        c.execute("""
+            INSERT INTO campaigns (user_id, name, subject, body, mode, source_database_id,
+                                   source_database_name, template_subject, template_body,
+                                   gmail_email, contact_count, status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'creating')
+            RETURNING id
+        """, (user_id, name, subject, body, mode, source_database_id, source_database_name,
+              subject, body, gmail_email, contact_count))
+        campaign_id = c.fetchone()[0]
+        conn.commit()
+        return campaign_id
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def add_campaign_drafts(campaign_id: int, rows: list) -> list:
+    """rows: dicts with contact_entry_id, company_name, to_email, subject, body, status, error.
+    Returns the new draft row ids in input order."""
+    if not rows:
+        return []
+    conn = get_conn()
+    c    = conn.cursor()
+    try:
+        values = [(campaign_id, r.get("contact_entry_id"), r.get("company_name") or "",
+                   r.get("to_email") or "", r.get("subject") or "", r.get("body") or "",
+                   r.get("status") or "pending", r.get("error")) for r in rows]
+        ids = psycopg2.extras.execute_values(c, """
+            INSERT INTO campaign_drafts
+                (campaign_id, contact_entry_id, company_name, to_email, subject, body, status, error)
+            VALUES %s RETURNING id
+        """, values, fetch=True)
+        conn.commit()
+        return [r[0] for r in ids]
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def update_campaign_draft(draft_id: int, status: str, gmail_draft_id: str | None = None,
+                          error: str | None = None):
+    conn = get_conn()
+    c    = conn.cursor()
+    try:
+        c.execute("""
+            UPDATE campaign_drafts SET status = %s, gmail_draft_id = %s, error = %s, updated_at = NOW()
+            WHERE id = %s
+        """, (status, gmail_draft_id, error, draft_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def fail_pending_campaign_drafts(campaign_id: int, error: str) -> int:
+    """Mark every still-pending draft failed (used when a fatal Gmail error aborts the job)."""
+    conn = get_conn()
+    c    = conn.cursor()
+    try:
+        c.execute("""
+            UPDATE campaign_drafts SET status = 'failed', error = %s, updated_at = NOW()
+            WHERE campaign_id = %s AND status = 'pending'
+        """, (error, campaign_id))
+        n = c.rowcount
+        conn.commit()
+        return n
+    finally:
+        conn.close()
+
+
+def update_campaign_progress(campaign_id: int, draft_count: int, failed_count: int,
+                             skipped_count: int, status: str | None = None):
+    conn = get_conn()
+    c    = conn.cursor()
+    try:
+        c.execute("""
+            UPDATE campaigns SET draft_count = %s, failed_count = %s, skipped_count = %s,
+                   status = COALESCE(%s, status), updated_at = NOW()
+            WHERE id = %s
+        """, (draft_count, failed_count, skipped_count, status, campaign_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_campaign(campaign_id: int, user_id: int) -> dict | None:
+    conn = get_conn()
+    c    = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    c.execute("SELECT * FROM campaigns WHERE id = %s AND user_id = %s", (campaign_id, user_id))
+    row = c.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def get_campaign_drafts(campaign_id: int, user_id: int) -> list | None:
+    """Draft rows (without bodies) for a campaign the user owns; None if not theirs."""
+    conn = get_conn()
+    c    = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    c.execute("""
+        SELECT d.id, d.contact_entry_id, d.company_name, d.to_email, d.gmail_draft_id,
+               d.status, d.error, d.updated_at
+        FROM campaign_drafts d JOIN campaigns cp ON cp.id = d.campaign_id
+        WHERE d.campaign_id = %s AND cp.user_id = %s ORDER BY d.id
+    """, (campaign_id, user_id))
+    rows = [dict(r) for r in c.fetchall()]
+    if not rows:
+        c.execute("SELECT 1 FROM campaigns WHERE id = %s AND user_id = %s", (campaign_id, user_id))
+        if not c.fetchone():
+            conn.close()
+            return None
+    conn.close()
+    return rows
 
 
 def delete_campaign_record(campaign_id: int, user_id: int) -> bool:

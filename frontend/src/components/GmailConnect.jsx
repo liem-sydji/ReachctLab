@@ -31,7 +31,7 @@ function takeCallbackResult() {
  * Independent of Sign-In — the connected mailbox may differ from the login email.
  * layout: "settings" (settings-card section) | "campaigns" (centered connect card)
  */
-export default function GmailConnect({ token, layout = "settings", returnTo = "settings" }) {
+export default function GmailConnect({ token, layout = "settings", returnTo = "settings", onStatus }) {
   const [status,  setStatus]  = useState(null);
   const [busy,    setBusy]    = useState(false);
   const [notice,  setNotice]  = useState(() => takeCallbackResult());
@@ -41,9 +41,13 @@ export default function GmailConnect({ token, layout = "settings", returnTo = "s
   const load = async () => {
     try {
       const res = await fetch(`${API}/api/gmail/status`, { headers });
-      setStatus(res.ok ? await res.json() : { configured: false, connected: false });
+      const next = res.ok ? await res.json() : { configured: false, connected: false };
+      setStatus(next);
+      onStatus?.(next);
     } catch {
-      setStatus({ configured: false, connected: false });
+      const next = { configured: false, connected: false };
+      setStatus(next);
+      onStatus?.(next);
     }
   };
 

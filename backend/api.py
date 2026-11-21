@@ -940,7 +940,9 @@ async def reachai_chat(body: ReachAIRequest, authorization: str = Header(default
 
 
 # ── Mail Campaigns ────────────────────────────────────────────────────────────
-from database  import (get_user_campaigns, delete_campaign_record, init_campaigns_tables)
+from database  import (get_user_campaigns, delete_campaign_record, init_campaigns_tables,
+                       get_campaign_drafts)
+import campaigns_service
 
 # Init campaign tables on startup (called after init_db)
 try:
@@ -1076,10 +1078,79 @@ def gmail_test_draft(req: GmailTestDraftRequest, authorization: str = Header(def
     }
 
 
+STALLED_AFTER_S = 15 * 60
+
 @app.get("/api/campaigns")
 def list_campaigns_endpoint(authorization: str = Header(default=None)):
     user = get_current_user(authorization)
-    return get_user_campaigns(int(user["sub"]))
+    rows = get_user_campaigns(int(user["sub"]))
+    live = {j["campaign_id"] for j in campaigns_service.campaign_jobs.values()
+            if j["status"] in ("queued", "running")}
+    now  = datetime.utcnow()
+    for c in rows:
+        # Job state is in memory: a restart mid-job leaves the row 'creating' forever otherwise.
+        stale = c.get("updated_at") and (now - c["updated_at"]).total_seconds() > STALLED_AFTER_S
+        if c.get("status") == "creating" and c["id"] not in live and stale:
+            c["status"] = "stalled"
+    return rows
+
+
+class CreateCampaignRequest(BaseModel):
+    name:        str = ""
+    mode:        str = "template"
+    database_id: int
+    subject:     str
+    body:        str
+
+
+def _campaign_database(db_id: int, user_id: int) -> dict:
+    db = get_user_database(db_id, user_id)
+    if not db:
+        raise HTTPException(status_code=403, detail="Access denied")
+    return db
+
+
+@app.get("/api/campaigns/preview")
+def campaign_preview(database_id: int, authorization: str = Header(default=None)):
+    """Recipient counts for a company database, shown before the user authors the email."""
+    user = get_current_user(authorization)
+    db   = _campaign_database(database_id, int(user["sub"]))
+    return {"database_id": db["id"], "database_name": db.get("name"), "kind": db.get("kind"),
+            **campaigns_service.preview(get_db_entries(db["id"]))}
+
+
+@app.post("/api/campaigns")
+def create_campaign_endpoint(body: CreateCampaignRequest, authorization: str = Header(default=None)):
+    """Template campaign: one Gmail draft per company-database row with an email.
+    Returns immediately with a job_id; poll /api/campaigns/jobs/{job_id}."""
+    user = get_current_user(authorization)
+    db   = _campaign_database(body.database_id, int(user["sub"]))
+    name = body.name.strip() or f"{db.get('name') or 'Campaign'} - {datetime.utcnow():%Y-%m-%d %H:%M}"
+    try:
+        job = campaigns_service.start_campaign(int(user["sub"]), name=name, mode=body.mode,
+                                               database=db, subject=body.subject, body=body.body)
+    except campaigns_service.CampaignError as e:
+        raise HTTPException(status_code=e.status, detail=e.message)
+    return {"job_id": job["job_id"], "campaign_id": job["campaign_id"], "total": job["total"],
+            "skipped": job["skipped"], "status": job["status"]}
+
+
+@app.get("/api/campaigns/jobs/{job_id}")
+def campaign_job_status(job_id: str, authorization: str = Header(default=None)):
+    user = get_current_user(authorization)
+    job  = campaigns_service.get_job(job_id, int(user["sub"]))
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+@app.get("/api/campaigns/{campaign_id}/drafts")
+def campaign_drafts(campaign_id: int, authorization: str = Header(default=None)):
+    user   = get_current_user(authorization)
+    drafts = get_campaign_drafts(campaign_id, int(user["sub"]))
+    if drafts is None:
+        raise HTTPException(status_code=404, detail="Campaign not found")
+    return drafts
 
 @app.delete("/api/campaigns/{campaign_id}")
 def delete_campaign(campaign_id: int, authorization: str = Header(default=None)):

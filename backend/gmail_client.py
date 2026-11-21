@@ -8,6 +8,7 @@ Tokens are read from user_oauth_tokens, decrypted in memory, and never returned 
 
 import base64
 import re
+import time
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from html import unescape
@@ -28,11 +29,22 @@ _EMAIL_RE = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\"]+$")
 class GmailError(Exception):
     """status maps to the HTTP status the API layer should answer with."""
 
-    def __init__(self, status: int, message: str, code: str = "gmail_error"):
+    # Codes that no retry can fix for the rest of a batch (setup/permission/credential problems).
+    FATAL_CODES = {"not_configured", "not_connected", "missing_scope", "reconnect_required",
+                   "gmail_forbidden", "quota_exhausted", "refresh_failed"}
+
+    def __init__(self, status: int, message: str, code: str = "gmail_error",
+                 retryable: bool = False, retry_after: float | None = None):
         super().__init__(message)
-        self.status  = status
-        self.message = message
-        self.code    = code
+        self.status      = status
+        self.message     = message
+        self.code        = code
+        self.retryable   = retryable
+        self.retry_after = retry_after
+
+    @property
+    def fatal(self) -> bool:
+        return self.code in self.FATAL_CODES
 
 
 def _load_row(user_id: int) -> dict:
@@ -62,7 +74,8 @@ def _refresh(user_id: int, row: dict) -> str:
             "grant_type":    "refresh_token",
         }, timeout=20)
     except requests.RequestException:
-        raise GmailError(502, "Could not reach Google to refresh Gmail access.", "google_unreachable")
+        raise GmailError(502, "Could not reach Google to refresh Gmail access.", "google_unreachable",
+                         retryable=True)
 
     if res.status_code != 200:
         try:
@@ -137,7 +150,7 @@ def create_draft(user_id: int, to: str, subject: str, html: str) -> dict:
             res = requests.post(DRAFTS_URL, json={"message": {"raw": raw}},
                                 headers={"Authorization": f"Bearer {access}"}, timeout=30)
         except requests.RequestException:
-            raise GmailError(502, "Could not reach the Gmail API.", "google_unreachable")
+            raise GmailError(502, "Could not reach the Gmail API.", "google_unreachable", retryable=True)
         if res.status_code == 401 and attempt == 1:
             access, row = get_access_token(user_id, force_refresh=True)
             continue
@@ -153,13 +166,46 @@ def create_draft(user_id: int, to: str, subject: str, html: str) -> dict:
             "gmail_email": row.get("gmail_email"),
         }
 
-    reason = ""
+    reason, reason_key = "", ""
     try:
-        reason = (res.json().get("error") or {}).get("message", "")
+        err = res.json().get("error") or {}
+        reason = err.get("message", "")
+        reason_key = ((err.get("errors") or [{}])[0].get("reason") or "")
     except Exception:
         pass
+
+    try:
+        retry_after = float(res.headers.get("Retry-After", "")) if getattr(res, "headers", None) else None
+    except (TypeError, ValueError):
+        retry_after = None
+    if reason_key == "dailyLimitExceeded":
+        raise GmailError(429, "Gmail's daily limit was reached. Try again tomorrow.", "quota_exhausted")
+    if res.status_code == 429 or (res.status_code == 403 and reason_key in
+                                  ("rateLimitExceeded", "userRateLimitExceeded")):
+        raise GmailError(429, "Gmail rate limit hit.", "rate_limited", retryable=True, retry_after=retry_after)
+    if res.status_code >= 500:
+        raise GmailError(502, f"Gmail API error ({res.status_code}).", "gmail_api_error",
+                         retryable=True, retry_after=retry_after)
     if res.status_code in (401, 403):
         code = "reconnect_required" if res.status_code == 401 else "gmail_forbidden"
         raise GmailError(400, f"Gmail rejected the request ({res.status_code}): {reason or 'permission denied'}. "
                               "Check the Gmail API is enabled and reconnect Gmail if needed.", code)
     raise GmailError(502, f"Gmail API error ({res.status_code}): {reason or 'unknown'}", "gmail_api_error")
+
+
+BACKOFF_MAX_TRIES = 5
+BACKOFF_BASE_S    = 2.0
+BACKOFF_CAP_S     = 60.0
+
+
+def create_draft_with_backoff(user_id: int, to: str, subject: str, html: str,
+                              sleep=time.sleep) -> dict:
+    """create_draft, retrying rate-limit / transient Gmail errors with exponential backoff
+    (honouring Retry-After). Non-retryable errors are raised immediately."""
+    for attempt in range(1, BACKOFF_MAX_TRIES + 1):
+        try:
+            return create_draft(user_id, to, subject, html)
+        except GmailError as e:
+            if not e.retryable or attempt == BACKOFF_MAX_TRIES:
+                raise
+            sleep(min(e.retry_after or BACKOFF_BASE_S * 2 ** (attempt - 1), BACKOFF_CAP_S))
