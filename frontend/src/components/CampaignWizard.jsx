@@ -69,7 +69,7 @@ export default function CampaignWizard({ token, gmailEmail, onClose, onFinished 
       try {
         const res  = await fetch(`${API}/api/databases`, { headers });
         const data = await res.json();
-        setDatabases(Array.isArray(data) ? data.filter(d => d.kind !== "linkedin") : []);
+        setDatabases(Array.isArray(data) ? data.filter(d => d.kind !== "linkedin" && d.kind !== "internships") : []);
       } catch { setDatabases([]); }
       try {
         const res  = await fetch(`${API}/api/templates`, { headers });

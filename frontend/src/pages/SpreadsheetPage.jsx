@@ -107,15 +107,11 @@ function ModalFooter({ onClose, onConfirm, loading, label, disabled }) {
 }
 
 // ─── Pull Modal ───────────────────────────────────────────────────────────────
-function PullModal({ onClose, onPull, filters, kind, liFilters }) {
-  const [queries,          setQueries]          = useState([]);
-  const [cities,           setCities]           = useState([]);
-  const [countries,        setCountries]        = useState([]);
-  const [jobTitles,        setJobTitles]        = useState([]);
-  const [companies,        setCompanies]        = useState([]);
-  const [locations,        setLocations]        = useState([]);
-  const [internshipTypes,  setInternshipTypes]  = useState([]);
-  const [loading,          setLoading]          = useState(false);
+function PullModal({ onClose, onPull, filters }) {
+  const [queries,   setQueries]   = useState([]);
+  const [cities,    setCities]    = useState([]);
+  const [countries, setCountries] = useState([]);
+  const [loading,   setLoading]   = useState(false);
 
   const allTypes     = filters?.company_types || [];
   const allCountries = filters?.countries || [];
@@ -123,43 +119,9 @@ function PullModal({ onClose, onPull, filters, kind, liFilters }) {
 
   const handlePull = async () => {
     setLoading(true);
-    if (kind === "linkedin") await onPull({ job_titles:jobTitles, companies, locations });
-    else if (kind === "internships") await onPull({ kind:"internships", internshipTypes, companies, cities, countries });
-    else await onPull({ queries, cities, countries });
+    await onPull({ queries, cities, countries });
     setLoading(false); onClose();
   };
-
-  if (kind === "linkedin") return (
-    <ModalWrap onClose={onClose} title="Pull from LinkedIn Contacts" subtitle="Import people from the shared LinkedIn contacts database.">
-      <div style={{ display:"flex", flexDirection:"column", gap:16 }}>
-        <div><label style={labelStyle}>Job Title</label>
-          <TagInput placeholder="e.g. HR Manager" options={liFilters?.job_titles||[]} value={jobTitles} onChange={setJobTitles} /></div>
-        <div><label style={labelStyle}>Company</label>
-          <TagInput placeholder="e.g. Kreaset" options={liFilters?.companies||[]} value={companies} onChange={setCompanies} /></div>
-        <div><label style={labelStyle}>Location</label>
-          <TagInput placeholder="e.g. Madrid" options={liFilters?.locations||[]} value={locations} onChange={setLocations} /></div>
-        <p style={{ fontSize:12, color:"#999" }}>Multiple values are OR-matched. Leave empty to pull all contacts.</p>
-      </div>
-      <ModalFooter onClose={onClose} onConfirm={handlePull} loading={loading} label="Pull Contacts" />
-    </ModalWrap>
-  );
-
-  if (kind === "internships") return (
-    <ModalWrap onClose={onClose} title="Pull from Internship Listings" subtitle="Import from the shared internship listings database.">
-      <div style={{ display:"flex", flexDirection:"column", gap:16 }}>
-        <div><label style={labelStyle}>Internship Type</label>
-          <TagInput placeholder="e.g. marketing, sales, data" options={[]} value={internshipTypes} onChange={setInternshipTypes} /></div>
-        <div><label style={labelStyle}>Company</label>
-          <TagInput placeholder="e.g. Google" options={[]} value={companies} onChange={setCompanies} /></div>
-        <div><label style={labelStyle}>City</label>
-          <TagInput placeholder="e.g. Paris" options={allCities} value={cities} onChange={setCities} /></div>
-        <div><label style={labelStyle}>Country</label>
-          <TagInput placeholder="e.g. France" options={allCountries} value={countries} onChange={setCountries} /></div>
-        <p style={{ fontSize:12, color:"#999" }}>Multiple values are OR-matched. Leave empty to pull all listings.</p>
-      </div>
-      <ModalFooter onClose={onClose} onConfirm={handlePull} loading={loading} label="Pull Listings" />
-    </ModalWrap>
-  );
 
   return (
     <ModalWrap onClose={onClose} title="Pull from Database" subtitle="Import contacts from the shared ReachCT database.">
@@ -232,148 +194,6 @@ function UploadModal({ onClose, onUpload }) {
         padding:"12px 16px", fontSize:13, color:"#9F1239", marginBottom:8 }}>{error}</div>}
       <ModalFooter onClose={onClose} onConfirm={handleUpload}
         loading={loading} label={result?"Done":"Import"} disabled={!file||!!result} />
-    </ModalWrap>
-  );
-}
-
-// ─── LinkedIn People Search Modal ─────────────────────────────────────────────
-function LinkedInPeopleSearchModal({ onClose, onDone, token }) {
-  const [companyType, setCompanyType] = useState("");
-  const [city,        setCity]        = useState("");
-  const [country,     setCountry]     = useState("");
-  const [maxResults,  setMaxResults]  = useState(15);
-  const [loading,     setLoading]     = useState(false);
-  const [loadMsg,     setLoadMsg]     = useState("");
-  const pollRef = useRef(null);
-
-  const handleSearch = async () => {
-    if (!companyType) return;
-    setLoading(true); setLoadMsg("Starting search…");
-    try {
-      const res  = await fetch(`${API}/api/linkedin/people`, {
-        method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`},
-        body:JSON.stringify({ company_type:companyType, city, country, max_results:maxResults }),
-      });
-      const data = await res.json();
-      setLoadMsg(data.queue_position > 0 ? `Queued at position ${data.queue_position}…` : "Searching LinkedIn…");
-      pollRef.current = setInterval(async () => {
-        const jr = await fetch(`${API}/api/linkedin/status/${data.job_id}`, { headers:{Authorization:`Bearer ${token}`} });
-        if (jr.status === 404) {
-          clearInterval(pollRef.current); setLoading(false);
-          setLoadMsg("Search job not found — the server may have restarted. Please start the search again.");
-          return;
-        }
-        const jd = await jr.json();
-        if (jd.status==="done"||jd.status==="cancelled") {
-          clearInterval(pollRef.current); setLoading(false);
-          await onDone(jd.results||[]); onClose();
-        } else if (jd.status==="error") {
-          clearInterval(pollRef.current); setLoading(false); setLoadMsg(`Error: ${jd.error||"Search failed"}`);
-        } else {
-          const found = jd.found||(jd.results||[]).length;
-          setLoadMsg(jd.queue_position > 0 ? `Queued at position ${jd.queue_position}…` : `Searching… (${found} found so far)`);
-        }
-      }, 5000);
-    } catch { setLoading(false); setLoadMsg("Failed to start search."); }
-  };
-  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
-
-  return (
-    <ModalWrap onClose={onClose} title="Search LinkedIn People" subtitle="Find contacts at companies by role on LinkedIn.">
-      <div style={{ display:"flex", flexDirection:"column", gap:14 }}>
-        <div><label style={labelStyle}>Company Type / Role</label>
-          <input style={inputStyle} value={companyType} onChange={e=>setCompanyType(e.target.value)}
-            placeholder="e.g. Marketing Agency" /></div>
-        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:12 }}>
-          <div><label style={labelStyle}>City</label>
-            <input style={inputStyle} value={city} onChange={e=>setCity(e.target.value)} placeholder="e.g. Madrid" /></div>
-          <div><label style={labelStyle}>Country</label>
-            <input style={inputStyle} value={country} onChange={e=>setCountry(e.target.value)} placeholder="e.g. Spain" /></div>
-        </div>
-        <div><label style={labelStyle}>Max Results</label>
-          <input style={inputStyle} type="number" min="1" max="50" value={maxResults}
-            onChange={e=>setMaxResults(Math.min(50,Math.max(1,Number(e.target.value))))} /></div>
-        {loading && (
-          <div style={{ display:"flex", alignItems:"center", gap:12, color:"#666", fontSize:13 }}>
-            <div style={{ width:20, height:20, borderRadius:"50%", border:"2px solid #eee",
-              borderTopColor:"#0a66c2", animation:"spin 0.8s linear infinite", flexShrink:0 }} />
-            {loadMsg}
-          </div>
-        )}
-      </div>
-      <ModalFooter onClose={onClose} onConfirm={handleSearch} loading={loading}
-        label={loading?"Searching…":"Search"} disabled={!companyType||loading} />
-    </ModalWrap>
-  );
-}
-
-// ─── LinkedIn Internship Search Modal ─────────────────────────────────────────
-function LinkedInCompaniesSearchModal({ onClose, onDone, token }) {
-  const [internTitle, setInternTitle] = useState("");
-  const [city,        setCity]        = useState("");
-  const [country,     setCountry]     = useState("");
-  const [maxResults,  setMaxResults]  = useState(15);
-  const [loading,     setLoading]     = useState(false);
-  const [loadMsg,     setLoadMsg]     = useState("");
-  const pollRef = useRef(null);
-
-  const handleSearch = async () => {
-    if (!internTitle) return;
-    setLoading(true); setLoadMsg("Starting search…");
-    try {
-      const res  = await fetch(`${API}/api/linkedin/companies`, {
-        method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`},
-        body:JSON.stringify({ intern_title:internTitle, city, country, max_results:maxResults }),
-      });
-      const data = await res.json();
-      setLoadMsg(data.queue_position > 0 ? `Queued at position ${data.queue_position}…` : "Searching LinkedIn Jobs…");
-      pollRef.current = setInterval(async () => {
-        const jr = await fetch(`${API}/api/linkedin/status/${data.job_id}`, { headers:{Authorization:`Bearer ${token}`} });
-        if (jr.status === 404) {
-          clearInterval(pollRef.current); setLoading(false);
-          setLoadMsg("Search job not found — the server may have restarted. Please start the search again.");
-          return;
-        }
-        const jd = await jr.json();
-        if (jd.status==="done"||jd.status==="cancelled") {
-          clearInterval(pollRef.current); setLoading(false);
-          await onDone(jd.results||[]); onClose();
-        } else if (jd.status==="error") {
-          clearInterval(pollRef.current); setLoading(false); setLoadMsg(`Error: ${jd.error||"Search failed"}`);
-        } else {
-          const found = jd.found||(jd.results||[]).length;
-          setLoadMsg(jd.queue_position > 0 ? `Queued at position ${jd.queue_position}…` : `Searching… (${found} found so far)`);
-        }
-      }, 5000);
-    } catch { setLoading(false); setLoadMsg("Failed to start search."); }
-  };
-  useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
-
-  return (
-    <ModalWrap onClose={onClose} title="Search LinkedIn Internships" subtitle="Find internship listings on LinkedIn Jobs.">
-      <div style={{ display:"flex", flexDirection:"column", gap:14 }}>
-        <div><label style={labelStyle}>Internship Title</label>
-          <input style={inputStyle} value={internTitle} onChange={e=>setInternTitle(e.target.value)}
-            placeholder="e.g. Marketing Internship" /></div>
-        <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:12 }}>
-          <div><label style={labelStyle}>City</label>
-            <input style={inputStyle} value={city} onChange={e=>setCity(e.target.value)} placeholder="e.g. Barcelona" /></div>
-          <div><label style={labelStyle}>Country</label>
-            <input style={inputStyle} value={country} onChange={e=>setCountry(e.target.value)} placeholder="e.g. Spain" /></div>
-        </div>
-        <div><label style={labelStyle}>Max Results</label>
-          <input style={inputStyle} type="number" min="1" max="50" value={maxResults}
-            onChange={e=>setMaxResults(Math.min(50,Math.max(1,Number(e.target.value))))} /></div>
-        {loading && (
-          <div style={{ display:"flex", alignItems:"center", gap:12, color:"#666", fontSize:13 }}>
-            <div style={{ width:20, height:20, borderRadius:"50%", border:"2px solid #eee",
-              borderTopColor:"#9333ea", animation:"spin 0.8s linear infinite", flexShrink:0 }} />
-            {loadMsg}
-          </div>
-        )}
-      </div>
-      <ModalFooter onClose={onClose} onConfirm={handleSearch} loading={loading}
-        label={loading?"Searching…":"Search"} disabled={!internTitle||loading} />
     </ModalWrap>
   );
 }
@@ -598,7 +418,7 @@ function CollaboratorModal({ onClose, dbId, token }) {
 }
 
 // ─── Three Dots Menu ──────────────────────────────────────────────────────────
-function ThreeDotsMenu({ onPull, onSearch, onLinkedInSearch, onCompaniesSearch, onShare, onExport, onCopy, onUpload, kind }) {
+function ThreeDotsMenu({ onPull, onSearch, onShare, onExport, onCopy, onUpload, kind }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -606,11 +426,12 @@ function ThreeDotsMenu({ onPull, onSearch, onLinkedInSearch, onCompaniesSearch, 
     document.addEventListener("mousedown", h);
     return () => document.removeEventListener("mousedown", h);
   }, []);
+  const isMapsKind = kind !== "linkedin" && kind !== "internships";
   const options = [
-    { label:"Pull from Database", icon: kind === "linkedin" ? "🔗" : kind === "internships" ? "🎓" : "🗄️", onClick:onPull },
-    ...(kind !== "linkedin" && kind !== "internships" ? [{ label:"Start Search", icon:"🔍", onClick:onSearch }] : []),
-    ...(kind === "linkedin"     ? [{ label:"Start People Search",     icon:"🔗", onClick:onLinkedInSearch  }] : []),
-    ...(kind === "internships"  ? [{ label:"Start Internship Search", icon:"🎓", onClick:onCompaniesSearch }] : []),
+    ...(isMapsKind ? [
+      { label:"Pull from Database", icon:"🗄️", onClick:onPull },
+      { label:"Start Search", icon:"🔍", onClick:onSearch },
+    ] : []),
     { label:"Push Spreadsheet", icon:"📤", onClick:onUpload },
     { label:"Share Database", icon:"👥", onClick:onShare },
     { label:"Export to Excel", icon:"⬇️", onClick:onExport },
@@ -949,7 +770,6 @@ export default function SpreadsheetPage() {
   const [columns,  setColumns]  = useState([]);
   const [loading,  setLoading]  = useState(true);
   const [filters,  setFilters]  = useState({});
-  const [liFilters,setLiFilters]= useState({});
   const [modal,    setModal]    = useState(null);
   const [colWidths,setColWidths]= useState(() => {
     try { return JSON.parse(localStorage.getItem(`reachct-colwidths-${dbId}`) || '{}'); } catch { return {}; }
@@ -1054,7 +874,6 @@ export default function SpreadsheetPage() {
     if (!token) { navigate("/login"); return; }
     fetchAll();
     fetch(`${API}/api/filters`).then(r=>r.json()).then(setFilters).catch(()=>{});
-    fetch(`${API}/api/linkedin/filters`, { headers:{Authorization:`Bearer ${token}`} }).then(r=>r.json()).then(setLiFilters).catch(()=>{});
   }, [dbId, token]);
 
   // ── Background sync: pick up collaborators' edits without a manual reload ──
@@ -1463,42 +1282,6 @@ export default function SpreadsheetPage() {
 
   // ── Pull / Upload / Search / Export / Copy ─────────────────────────────────
   const handlePull = async (params) => {
-    if (db?.kind === "linkedin") {
-      const res  = await fetch(`${API}/api/linkedin/pull`, {
-        method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`},
-        body:JSON.stringify(params),
-      });
-      const data = await res.json();
-      const rows = (data.results||[]).map(r => ({
-        full_name:r.full_name||"", job_title:r.job_title||"", profile_title:r.profile_title||"",
-        company:r.company||"", email:r.email||"", linkedin_url:r.linkedin_url||"", location:r.location||"",
-      }));
-      if (rows.length) await fetch(`${API}/api/databases/add-rows`, {
-        method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`},
-        body:JSON.stringify({ db_id:Number(dbId), rows }),
-      });
-      fetchAll(); return;
-    }
-    if (db?.kind === "internships") {
-      const qs = new URLSearchParams();
-      if (params.internshipTypes?.length) params.internshipTypes.forEach(t => qs.append("internship_type", t));
-      if (params.companies?.length)       params.companies.forEach(c => qs.append("company", c));
-      if (params.cities?.length)          params.cities.forEach(c => qs.append("city", c));
-      if (params.countries?.length)       params.countries.forEach(c => qs.append("country", c));
-      const res  = await fetch(`${API}/api/linkedin/internships?${qs}`, { headers:{Authorization:`Bearer ${token}`} });
-      const data = await res.json();
-      const rows = (data.results||[]).map(r => ({
-        internship:r.internship||"", internship_type:r.internship_type||"",
-        company:r.company||"", email:r.email||"",
-        company_website:r.company_website||"", linkedin_url:r.linkedin_url||"",
-        city:r.city||"", country:r.country||"",
-      }));
-      if (rows.length) await fetch(`${API}/api/databases/add-rows`, {
-        method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`},
-        body:JSON.stringify({ db_id:Number(dbId), rows }),
-      });
-      fetchAll(); return;
-    }
     const res  = await fetch(`${API}/api/databases/${dbId}/pull`, {
       method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`},
       body:JSON.stringify(params),
@@ -1526,36 +1309,6 @@ export default function SpreadsheetPage() {
       body:JSON.stringify({rows}),
     });
     setColumns(prev => [...new Set([...prev, "name","email","phone","website","city","country","company_type"])]);
-    fetchAll();
-  };
-
-  const handleLinkedInSearch = async (results) => {
-    if (!results.length) return;
-    const rows = results.map(r => ({
-      full_name:r.full_name||"", job_title:r.job_title||"", profile_title:r.profile_title||"",
-      company:r.company||"", email:r.email||"", linkedin_url:r.linkedin_url||"", location:r.location||"",
-    }));
-    await fetch(`${API}/api/databases/${dbId}/entries`, {
-      method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`},
-      body:JSON.stringify({rows}),
-    });
-    setColumns(prev => [...new Set([...prev, ...LINKEDIN_PRIORITY])]);
-    fetchAll();
-  };
-
-  const handleCompaniesSearch = async (results) => {
-    if (!results.length) return;
-    const rows = results.map(r => ({
-      internship:r.internship||"", internship_type:r.internship_type||"",
-      company:r.company||"", email:r.email||"",
-      company_website:r.company_website||"", linkedin_url:r.linkedin_url||"",
-      city:r.city||"", country:r.country||"",
-    }));
-    await fetch(`${API}/api/databases/${dbId}/entries`, {
-      method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`},
-      body:JSON.stringify({rows}),
-    });
-    setColumns(prev => [...new Set([...prev, ...INTERNSHIPS_PRIORITY])]);
     fetchAll();
   };
 
@@ -1662,8 +1415,6 @@ export default function SpreadsheetPage() {
             <ThreeDotsMenu
               onPull={()=>setModal("pull")}
               onSearch={()=>setModal("search")}
-              onLinkedInSearch={()=>setModal("linkedin-search")}
-              onCompaniesSearch={()=>setModal("companies-search")}
               onShare={()=>setModal("share")}
               onUpload={()=>setModal("upload")}
               onExport={handleExport}
@@ -1696,12 +1447,10 @@ export default function SpreadsheetPage() {
         />
       </div>
 
-      {modal==="pull"             && <PullModal                   onClose={()=>setModal(null)} onPull={handlePull} filters={filters} kind={db?.kind} liFilters={liFilters} />}
-      {modal==="upload"           && <UploadModal                 onClose={()=>setModal(null)} onUpload={handleUpload} />}
-      {modal==="search"           && <SearchModal                 onClose={()=>setModal(null)} onSearch={handleSearch} token={token} />}
-      {modal==="share"            && <CollaboratorModal           onClose={()=>setModal(null)} dbId={dbId} token={token} />}
-      {modal==="linkedin-search"  && <LinkedInPeopleSearchModal   onClose={()=>setModal(null)} onDone={handleLinkedInSearch}  token={token} />}
-      {modal==="companies-search" && <LinkedInCompaniesSearchModal onClose={()=>setModal(null)} onDone={handleCompaniesSearch} token={token} />}
+      {modal==="pull"   && <PullModal         onClose={()=>setModal(null)} onPull={handlePull} filters={filters} />}
+      {modal==="upload" && <UploadModal       onClose={()=>setModal(null)} onUpload={handleUpload} />}
+      {modal==="search" && <SearchModal       onClose={()=>setModal(null)} onSearch={handleSearch} token={token} />}
+      {modal==="share"  && <CollaboratorModal onClose={()=>setModal(null)} dbId={dbId} token={token} />}
     </div>
   </PageTransition>
   );

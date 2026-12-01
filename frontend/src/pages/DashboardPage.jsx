@@ -19,22 +19,11 @@ function kindMeta(kind) {
 
 function CreateDBModal({ onClose, onCreate }) {
   const [name, setName]       = useState("");
-  const [kind, setKind]       = useState("maps");
   const [loading, setLoading] = useState(false);
   const handleCreate = async () => {
     if (!name.trim()) return;
-    setLoading(true); await onCreate(name.trim(), kind); setLoading(false);
+    setLoading(true); await onCreate(name.trim(), "maps"); setLoading(false);
   };
-  const kindCard = (value, icon, label, desc) => (
-    <div onClick={()=>setKind(value)} style={{
-      flex:1, border: kind===value ? "2px solid var(--coral)" : "1.5px solid rgba(246,235,217,0.18)",
-      borderRadius:12, padding:"14px 12px", cursor:"pointer",
-      background: kind===value ? "rgba(238,104,94,0.08)" : "#111", transition:"all 0.15s" }}>
-      <div style={{ fontSize:22, marginBottom:6 }}>{icon}</div>
-      <div style={{ fontSize:13, fontWeight:700, color: kind===value ? "var(--coral)" : "#fff" }}>{label}</div>
-      <div style={{ fontSize:11, color:"#888", marginTop:2, lineHeight:1.4 }}>{desc}</div>
-    </div>
-  );
   return (
     <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.6)", zIndex:1000,
       display:"flex", alignItems:"center", justifyContent:"center" }} onClick={onClose}>
@@ -42,16 +31,12 @@ function CreateDBModal({ onClose, onCreate }) {
         padding:32, width:420 }} onClick={e=>e.stopPropagation()}>
         <h2 style={{ fontFamily:"var(--font-display)", fontSize:20, fontWeight:800,
           color:"var(--cream)", marginBottom:8, letterSpacing:"-0.4px" }}>New Database</h2>
-        <p style={{ fontSize:13, color:"#666", marginBottom:16 }}>Choose a type and give it a name.</p>
-
-        <div style={{ display:"flex", gap:10, marginBottom:20 }}>
-          {kindCard("maps", "🗺️", "Maps", "Companies — name, email, phone, website")}
-          {kindCard("linkedin", "🔗", "LinkedIn", "People — name, title, company, email")}
-          {kindCard("internships", "🎓", "Internships", "Listings — internship, company, email")}
-        </div>
+        <p style={{ fontSize:13, color:"#666", marginBottom:16 }}>
+          Create a Maps database for companies — name, email, phone, website.
+        </p>
 
         <input autoFocus
-          placeholder={kind==="linkedin"?"e.g. HR Managers Spain":kind==="internships"?"e.g. Marketing Internships CT":"e.g. IT Companies Germany"}
+          placeholder="e.g. IT Companies Germany"
           value={name}
           onChange={e=>setName(e.target.value)} onKeyDown={e=>e.key==="Enter"&&handleCreate()}
           style={{ width:"100%", padding:"10px 14px", borderRadius:10, border:"1.5px solid rgba(246,235,217,0.18)",

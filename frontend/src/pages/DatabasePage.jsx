@@ -242,168 +242,6 @@ function MapsPullTab() {
   );
 }
 
-// ─── LinkedIn Pull Tab ────────────────────────────────────────────────────────
-function LinkedInPullTab() {
-  const { user, token }           = useAuth();
-  const [jobTitles, setJobTitles] = useState([]);
-  const [companies, setCompanies] = useState([]);
-  const [locations, setLocations] = useState([]);
-  const [results, setResults]     = useState([]);
-  const [searched, setSearched]   = useState(false);
-  const [loading, setLoading]     = useState(false);
-  const [error, setError]         = useState("");
-  const [liFilters, setLiFilters] = useState({});
-  const [showAddDB, setShowAddDB] = useState(false);
-
-  useEffect(() => {
-    fetch(`${API}/api/linkedin/filters`, { headers:{ Authorization:`Bearer ${token}` } })
-      .then(r=>r.json()).then(setLiFilters).catch(()=>{});
-  }, [token]);
-
-  const handlePull = async () => {
-    if (!jobTitles.length&&!companies.length&&!locations.length) {
-      setError("Please select at least one filter."); return;
-    }
-    setError(""); setLoading(true);
-    try {
-      const res  = await fetch(`${API}/api/linkedin/pull`, {
-        method:"POST", headers:{"Content-Type":"application/json", Authorization:`Bearer ${token}`},
-        body:JSON.stringify({ job_titles:jobTitles, companies, locations }),
-      });
-      const data = await res.json();
-      setResults(data.results||[]); setSearched(true);
-    } catch { setError("Failed to load LinkedIn data."); }
-    setLoading(false);
-  };
-
-  const handleExport = () => {
-    if (!results.length) return;
-    import("xlsx").then(({ default: XLSX }) => {
-      const headers = ["Full Name","Role","Profile Title","Company","Email","LinkedIn URL","Location"];
-      const rows    = results.map(r=>[
-        r.full_name||"", r.job_title||"", r.profile_title||"",
-        r.company||"", r.email||"", r.linkedin_url||"", r.location||""
-      ]);
-      const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-      ws["!cols"] = [{wch:24},{wch:16},{wch:32},{wch:24},{wch:32},{wch:50},{wch:20}];
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "LinkedIn Export");
-      const _fn5 = `reachct_linkedin_${new Date().toISOString().slice(0,10)}.xlsx`;
-      const _buf5 = XLSX.write(wb, { bookType:"xlsx", type:"array" });
-      const _blob5 = new Blob([_buf5], { type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-      const _url5 = URL.createObjectURL(_blob5);
-      const _a5 = document.createElement("a"); _a5.href = _url5; _a5.download = _fn5;
-      document.body.appendChild(_a5); _a5.click(); document.body.removeChild(_a5);
-      URL.revokeObjectURL(_url5);
-    });
-  };
-
-  const handleCopy = () => {
-    if (!results.length) return;
-    const headers = ["Full Name","Role","Profile Title","Company","Email","LinkedIn URL","Location"];
-    const rows    = results.map(r=>[r.full_name||"",r.job_title||"",r.profile_title||"",r.company||"",r.email||"",r.linkedin_url||"",r.location||""]);
-    navigator.clipboard.writeText([headers,...rows].map(r=>r.join("\t")).join("\n"))
-      .then(()=>alert("Copied! Paste into Google Sheets or Excel."));
-  };
-
-  const confColor = (c) => c==="verified"?"#16a34a":c==="catch-all"?"#ca8a04":c==="unverified"?"#dc2626":"#999";
-
-  return (
-    <>
-      <div className="form-card">
-        <div className="form-title">Pull from LinkedIn Contacts</div>
-        <p style={{fontSize:13,color:"#888",marginTop:-8,marginBottom:20}}>
-          Pull people from the shared LinkedIn contacts database — includes all manually saved emails.
-        </p>
-        <div className="form-grid">
-          <div>
-            <label className="field-label">Job Title</label>
-            <TagInput placeholder="e.g. HR Manager" options={liFilters?.job_titles||[]} value={jobTitles} onChange={setJobTitles}/>
-          </div>
-          <div>
-            <label className="field-label">Company</label>
-            <TagInput placeholder="e.g. Kreaset" options={liFilters?.companies||[]} value={companies} onChange={setCompanies}/>
-          </div>
-          <div>
-            <label className="field-label">Location</label>
-            <TagInput placeholder="e.g. Madrid" options={liFilters?.locations||[]} value={locations} onChange={setLocations}/>
-          </div>
-        </div>
-        <p style={{fontSize:12,color:"#999",marginBottom:16}}>Multiple values are OR-matched. Leave empty to pull all contacts.</p>
-        <div className="btn-row">
-          <button className="btn-primary" onClick={handlePull} disabled={loading}>
-            <DatabaseIcon/>{loading?"Loading…":"Pull Contacts"}
-          </button>
-        </div>
-        {error&&<div className="error-msg">{error}</div>}
-        {loading&&<div className="loading-area"><div className="spinner"/>
-          <p className="loading-msg">Fetching from LinkedIn database…</p></div>}
-      </div>
-
-      {searched&&(
-        <div className="results-area">
-          <div className="results-header">
-            <div className="results-count">
-              <span>{results.length}</span> contacts found &nbsp;·&nbsp;
-              <span style={{color:"var(--coral)"}}>{results.filter(r=>r.email).length}</span> with email
-            </div>
-            <div className="btn-row">
-              {user&&<button className="btn-primary" onClick={()=>setShowAddDB(true)}>+ Add to Database</button>}
-              <button className="btn-secondary" onClick={handleExport}><DownloadIcon/>Export Excel</button>
-              <button className="btn-secondary" onClick={handleCopy}><CopyIcon/>Copy Table</button>
-            </div>
-          </div>
-
-          <div style={{overflowX:"auto"}}>
-            <table className="results-table">
-              <thead>
-                <tr>
-                  <th>Full Name</th>
-                  <th>Role</th>
-                  <th>Profile Title</th>
-                  <th>Company</th>
-                  <th>Email</th>
-                  <th>LinkedIn</th>
-                  <th>Location</th>
-                </tr>
-              </thead>
-              <tbody>
-                {results.map((r,i)=>(
-                  <tr key={i}>
-                    <td style={{fontWeight:500}}>{r.full_name||"—"}</td>
-                    <td><span style={{ background:"rgba(238,104,94,0.08)", border:"1px solid rgba(238,104,94,0.15)",
-                      borderRadius:6, padding:"2px 8px", fontSize:11, color:"var(--coral)", fontWeight:600,
-                      whiteSpace:"nowrap" }}>{r.job_title||"—"}</span></td>
-                    <td style={{color:"#666",fontSize:12}}>{r.profile_title||"—"}</td>
-                    <td>{r.company||"—"}</td>
-                    <td style={{color: r.email?"var(--coral)":"#ccc"}}>{r.email||"—"}</td>
-                    <td>
-                      {r.linkedin_url
-                        ? <a href={r.linkedin_url} target="_blank" rel="noreferrer"
-                            style={{color:"#0a66c2",fontSize:12}}>Profile →</a>
-                        : "—"}
-                    </td>
-                    <td style={{fontSize:12,color:"#888"}}>{r.location||"—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {showAddDB&&(
-        <AddToDBModal
-          dbKind="linkedin"
-          rows={results.map(r=>({full_name:r.full_name||"",job_title:r.job_title||"",
-            profile_title:r.profile_title||"",company:r.company||"",
-            email:r.email||"",linkedin_url:r.linkedin_url||"",location:r.location||""}))}          onClose={()=>setShowAddDB(false)}
-        />
-      )}
-    </>
-  );
-}
-
 // ─── Database Page ─────────────────────────────────────────────────────────────
 export default function DatabasePage() {
   const [activeTab, setActiveTab] = useState("maps");
@@ -428,18 +266,14 @@ export default function DatabasePage() {
         <button style={tabStyle(activeTab==="maps")} onClick={()=>setActiveTab("maps")}>
           🗺️ Pull Maps Data
         </button>
-        <button style={tabStyle(activeTab==="linkedin")} onClick={()=>setActiveTab("linkedin")}>
-          🔗 Pull LinkedIn Contacts
-        </button>
         <button style={tabStyle(activeTab==="push")} onClick={()=>setActiveTab("push")}>
           ⬆️ Push Spreadsheet
         </button>
       </div>
 
       <div className="form-area" style={{ marginTop:32 }}>
-        {activeTab==="maps"     && <MapsPullTab/>}
-        {activeTab==="linkedin" && <LinkedInPullTab/>}
-        {activeTab==="push"     && <PushTab/>}
+        {activeTab==="maps" && <MapsPullTab/>}
+        {activeTab==="push" && <PushTab/>}
       </div>
     </div>
   
