@@ -31,7 +31,7 @@ Sales / talent teams need company websites and emails in one place. ReachCT comp
 
 - Every Maps / URL scrape enriches a **shared companies** pool.
 - Users keep **personal databases** (spreadsheet UI) with collaborators.
-- Verified emails are added manually (quality over SMTP guessing).
+- Verified emails are added manually.
 - Outreach ends as **Gmail drafts** the human reviews and sends — ReachCT never auto-sends.
 
 ---
@@ -106,7 +106,7 @@ flowchart LR
 ├── packages/reachct-mcp/    # External MCP server (HTTP client)
 ├── Dockerfile               # Backend image (Playwright Chromium)
 ├── railway.toml             # Railway build/deploy
-└── CLAUDE.md                # Agent-oriented project notes
+└── AGENT.md                 # Agent-oriented project notes
 ```
 
 ---
@@ -259,17 +259,16 @@ npm run dev -- --host 127.0.0.1 --port 5173
 
 ## Non-obvious decisions
 
-1. **No SMTP email guessing** — slow/unreliable; prefer manually verified emails (e.g. Mailmeteor).
-2. **Queue children `daemon=False`** — survive client disconnect on Railway.
-3. **Stubbed `_generate` / `_generate_json`** (503); ReachAI uses its own Anthropic client.
-4. **Gmail = drafts only** — humans send from Gmail; improves safety and deliverability review.
-5. **MCP long scrapes return `job_id` quickly** — poll until `done` (host timeout avoidance).
+1. **Queue children `daemon=False`** — survive client disconnect on Railway.
+2. **Stubbed `_generate` / `_generate_json`** (503); ReachAI uses its own Anthropic client.
+3. **Gmail = drafts only** — humans send from Gmail; improves safety and deliverability review.
+4. **MCP long scrapes return `job_id` quickly** — poll until `done` (host timeout avoidance).
 
 ---
 
 ## For AI agents
 
-**Read first:** this file + `CLAUDE.md` + `packages/reachct-mcp/README.md`.
+**Read first:** this file + `AGENT.md` + `packages/reachct-mcp/README.md`.
 
 **Safe defaults**
 

@@ -17,9 +17,6 @@ Everyone contributes to a shared growing companies pool. Personal databases hold
 
 ## Non-obvious decisions worth knowing
 
-**No SMTP email guessing.**
-SMTP verification was slow (up to 60s per company), unreliable, and produced unverified guesses. Emails are added manually (e.g. via Mailmeteor). A verified email is worth more than 10 unverified guesses for campaign deliverability.
-
 **Queue worker child threads must be daemon=False.**
 Railway's proxy closes upstream connections on client disconnect (HTTP 499). Daemon threads die with the parent — setting `daemon=False` lets scrape jobs finish even when the user closes their tab.
 
