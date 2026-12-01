@@ -3,9 +3,7 @@
 **B2B contact intelligence for outreach teams.**  
 Internal tool built at Piktalent: Google Maps + website scraping, collaborative personal databases, ReachAI (Claude), Gmail draft campaigns, and an external MCP server so Claude Desktop / ChatGPT / Cursor can drive the same workflows.
 
-> Started as a Maps scraper on day one of an internship; became company-wide production within a month.  
-> **Lab repo:** [liem-sydji/ReachctLab](https://github.com/liem-sydji/ReachctLab) (this checkout).  
-> Live company frontend on Cloudflare is **out of scope** — do not deploy or publish to it from here.
+> Started as a Maps scraper on day one of an internship; became company-wide production within a month.
 
 ---
 
@@ -21,7 +19,7 @@ Internal tool built at Piktalent: Google Maps + website scraping, collaborative 
 8. [Async jobs & scraping](#async-jobs--scraping)
 9. [MCP package](#mcp-package)
 10. [Local development](#local-development)
-11. [Deploy & constraints](#deploy--constraints)
+11. [Deployment](#deployment)
 12. [Non-obvious decisions](#non-obvious-decisions)
 13. [For AI agents](#for-ai-agents)
 
@@ -126,7 +124,7 @@ flowchart LR
 | Mail | Gmail API — **drafts only** (OAuth tokens encrypted server-side) |
 | Frontend | React 18, Vite, React Router, inline styles (no CSS framework) |
 | Brand | `#E8005A`, Syne (headings), DM Sans (body) |
-| Hosting | Railway (API + Postgres). Frontend historically on Cloudflare — **do not deploy from this lab** |
+| Hosting | Railway (Docker backend + PostgreSQL); Vite static frontend |
 
 ---
 
@@ -251,15 +249,11 @@ npm run dev -- --host 127.0.0.1 --port 5173
 
 ---
 
-## Deploy & constraints
+## Deployment
 
-| Do | Don't |
-|----|-------|
-| Push to **ReachctLab** when asked | Re-add / push **ReachCT-Contact-Hunter** |
-| Run API on Railway (Dockerfile) | `wrangler deploy` / Cloudflare Pages publish from this lab |
-| Treat Cloudflare live site as read-only company frontend | Merge Cloudflare Workers Builds “fixes” that publish production |
-
-Backend image: root `Dockerfile` copies `backend/`, installs Playwright Chromium, runs Uvicorn on `:8000`.
+- **Backend:** Root `Dockerfile` (configured via `railway.toml`) copies `backend/`, installs Playwright Chromium, and serves FastAPI via Uvicorn on `:8000`.
+- **Database:** PostgreSQL (`DATABASE_URL`); tables initialize on startup (`init_db`).
+- **Frontend:** Standard Vite SPA (`cd frontend && npm run build`, pointing `VITE_API_URL` at the backend).
 
 ---
 
@@ -282,7 +276,6 @@ Backend image: root `Dockerfile` copies `backend/`, installs Playwright Chromium
 - Prefer editing existing patterns (inline styles, FastAPI + Header auth, JSONB rows).
 - Protect user/data endpoints with `get_current_user` (JWT or API key).
 - Do not add DB access to the MCP package.
-- Do not deploy Cloudflare; do not reconnect Contact-Hunter remote.
 - Scrapes are slow — expose job IDs + poll endpoints rather than multi-minute blocking handlers when calling from MCP/LLM hosts.
 
 **Key entrypoints**

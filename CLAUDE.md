@@ -10,7 +10,7 @@ Everyone contributes to a shared growing database. Every search adds companies. 
 
 - **Backend:** FastAPI + PostgreSQL (Railway) + Playwright (scraping) + Claude Haiku (ReachAI agent)
 - **Frontend:** React 18 + Vite, all inline styles, no CSS framework
-- **Hosting:** Railway (backend + DB), Cloudfare (frontend)
+- **Hosting:** Railway (backend + DB), Vite static build (frontend)
 
 ## Non-obvious decisions worth knowing
 
@@ -32,7 +32,5 @@ All user database content lives in a single JSONB column per entry. Column struc
 
 ## Known constraints
 
-- Do not deploy or push anything to Cloudflare. That is the live company ReachCT frontend. Leave it unchanged.
-- Keep ReachCT-Contact-Hunter disconnected. Do not add git remotes unless the user asks. The only future push target is ReachctLab.
 - In-memory job state (`jobs`, `url_scrape_jobs` dicts) — lost on Railway restart, but scraped data already in DB is safe
 - Search history page not built yet — users can't recover results after closing tab
