@@ -17,8 +17,8 @@ Internal tool built at Piktalent: Google Maps + website scraping, collaborative 
 6. [Auth model](#auth-model)
 7. [Data model](#data-model)
 8. [Async jobs & scraping](#async-jobs--scraping)
-9. [MCP package](#mcp-package)
-10. [Local development](#local-development)
+9. [MCP package setup](#mcp-package-setup)
+10. [Local setup & configuration](#local-setup--configuration)
 11. [Deployment](#deployment)
 12. [Non-obvious decisions](#non-obvious-decisions)
 13. [For AI agents](#for-ai-agents)
@@ -207,46 +207,173 @@ Scrapes are **queued, in-memory** (`jobs`, `url_scrape_jobs`):
 
 ---
 
-## MCP package
+## MCP package setup
+
+`packages/reachct-mcp` exposes ReachCT tools over stdio to Claude Desktop, Cursor, or any MCP host. **Invariant:** it has no Postgres drivers and no DB connection string — HTTP only.
+
+### 1. Install
 
 ```bash
 pip install -e packages/reachct-mcp
 ```
 
-| Env | Meaning |
-|-----|---------|
-| `REACHCT_API_URL` | API base (local or Railway) |
-| `REACHCT_API_KEY` | From **Settings** (`/settings`) |
+### 2. Get an API key
 
-Claude Desktop: `python -m reachct_mcp` with those env vars (snippet also copied from Settings).
+Sign in to the ReachCT web app, open **Settings** (`/settings`), and copy your per-user `rct_…` API key (minted automatically on first login; regenerable anytime).
 
-**Invariant:** MCP has no Postgres drivers and no connection string — HTTP only.
+### 3. Configure your MCP client
+
+Add to Claude Desktop (`claude_desktop_config.json`) or your MCP host config (Settings also renders a copyable snippet):
+
+```json
+{
+  "mcpServers": {
+    "reachct": {
+      "command": "python",
+      "args": ["-m", "reachct_mcp"],
+      "env": {
+        "REACHCT_API_URL": "http://localhost:8000",
+        "REACHCT_API_KEY": "rct_your_api_key_here"
+      }
+    }
+  }
+}
+```
+
+> On Windows with a virtualenv, point `"command"` at the venv's Python (e.g. `C:\\path\\to\\backend\\.venv\\Scripts\\python.exe`). Point `REACHCT_API_URL` at your Railway URL when targeting a deployed backend.
+
+### MCP environment variables
+
+| Variable | Required | Default | Purpose |
+|----------|----------|---------|---------|
+| `REACHCT_API_KEY` | Yes | — | Per-user `rct_…` key from `/settings` |
+| `REACHCT_API_URL` | No | Production Railway URL | ReachCT FastAPI base URL (`http://localhost:8000` locally) |
+| `REACHCT_MCP_WAIT_S` | No | `0` | Max seconds `scrape_urls` / `reachct` may block before returning `job_id` (hard cap `1800`) |
+| `REACHCT_MCP_POLL_SLICE_S` | No | `25` | Default wait inside one `get_job_status` poll call |
+
+### Dual-auth notes
+
+- Every protected API route accepts **either** a browser JWT (`Authorization: Bearer <jwt>`) **or** a personal API key (`Authorization: Bearer rct_…` or `x-api-key: rct_…`, normalized to Bearer in FastAPI middleware).
+- The MCP client sends both headers and operates as the exact same ReachCT user (same personal databases, collaborators, and connected Gmail mailbox).
+- Gmail OAuth tokens remain encrypted on the server; MCP never receives or stores Google tokens.
+
+Full tool reference & smoke test: [`packages/reachct-mcp/README.md`](packages/reachct-mcp/README.md) and [`packages/reachct-mcp/SMOKE.md`](packages/reachct-mcp/SMOKE.md).
 
 ---
 
-## Local development
+## Local setup & configuration
 
-**Prereqs:** Python 3.11+, Node 18+, Postgres (`DATABASE_URL`), Google OAuth client, optional Anthropic + Gmail OAuth credentials.
+Go from a fresh clone to a running local stack (backend, frontend, Google Sign-In, Gmail drafts, and optional ReachAI / MCP).
 
-```bash
-# Backend
-cd backend
-python -m venv .venv
-.\.venv\Scripts\activate          # Windows
-pip install -r requirements.txt
-playwright install chromium
-# set DATABASE_URL, JWT_SECRET, GOOGLE_CLIENT_ID, ALLOWED_EMAILS, … in backend/.env
-uvicorn api:app --host 127.0.0.1 --port 8000 --reload
+### Prerequisites
 
-# Frontend
-cd frontend
-npm install
-# frontend/.env.local → VITE_API_URL=http://localhost:8000
-npm run dev -- --host 127.0.0.1 --port 5173
+- **Python 3.11+**
+- **Node.js 18+**
+- **PostgreSQL** (local instance or Railway Postgres — tables are created automatically on startup via `init_db()`)
+- **Google Cloud project** (for Google Sign-In and optional Gmail draft campaigns)
+- **Anthropic API key** (optional — required for ReachAI `/api/ai/chat`, upload cleaning, and campaign copywriting)
+
+### 1. Google Cloud Console & Gmail OAuth (Testing mode)
+
+ReachCT uses **one** Google Web OAuth client for two distinct flows:
+
+| Flow | Used for | Credentials needed |
+|------|----------|--------------------|
+| **App Google Sign-In** (`/login` → `POST /api/auth/google`) | Logging into ReachCT (ID token only) | `GOOGLE_CLIENT_ID`, `VITE_GOOGLE_CLIENT_ID`, `ALLOWED_EMAILS` |
+| **Gmail Campaign Connect** (`/settings` or `/campaigns` → `/api/gmail/connect`) | Creating Gmail drafts (`gmail.compose`) — may connect a different mailbox than your login account | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `GMAIL_OAUTH_REDIRECT_URI` |
+
+Setup in [Google Cloud Console](https://console.cloud.google.com):
+
+1. **Enable the Gmail API:** *APIs & Services → Library* → search **Gmail API** → **Enable**.
+2. **Configure the OAuth consent screen:** *APIs & Services → OAuth consent screen* → **External** (keep Publishing status in **Testing** for personal/team use):
+   - Add scopes: `openid`, `email`, and `https://www.googleapis.com/auth/gmail.compose`.
+   - Under **Test users**, add every Gmail address that will sign in or connect Gmail. While the app is in Testing mode, Google blocks OAuth consent for any account not listed here.
+3. **Create an OAuth 2.0 Client ID:** *APIs & Services → Credentials → Create Credentials → OAuth client ID → Web application*:
+   - **Authorized JavaScript origins:** `http://localhost:5173` (add `http://127.0.0.1:5173` and any deployed frontend origin if used).
+   - **Authorized redirect URIs:** `http://localhost:8000/api/gmail/callback` (must match `GMAIL_OAUTH_REDIRECT_URI` exactly).
+   - Copy the **Client ID** and **Client secret**.
+
+> **Two separate allowlists:** Google's **Test users** list controls who can pass Google's OAuth consent screen in Testing mode. ReachCT's `ALLOWED_EMAILS` env var in `backend/.env` is the **app sign-in gate** (`POST /api/auth/google` fails closed and returns `403` for any email not listed there).
+
+### 2. Environment variables
+
+#### Backend (`backend/.env`)
+
+| Variable | Required | Where to get / generate | Purpose |
+|----------|----------|-------------------------|---------|
+| `DATABASE_URL` | Yes | Local Postgres or Railway Postgres service | `postgresql://user:pass@host:port/db` |
+| `JWT_SECRET` | Yes | `openssl rand -hex 32` (or `python -c "import secrets; print(secrets.token_hex(32))"`) | Signs 7-day app JWTs and short-lived Gmail OAuth state tokens |
+| `GOOGLE_CLIENT_ID` | Yes | Google Cloud Console → Web OAuth Client ID | Verifies Google Sign-In ID tokens and initiates Gmail OAuth |
+| `ALLOWED_EMAILS` | Yes | Comma-separated list of authorized user emails | Fail-closed app sign-in allowlist (case-insensitive; unlisted emails get `403`) |
+| `GOOGLE_CLIENT_SECRET` | For Gmail | Google Cloud Console → Web OAuth Client secret | Exchanges Gmail OAuth code and refreshes tokens |
+| `TOKEN_ENCRYPTION_KEY` | For Gmail | `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` | Fernet key encrypting Gmail tokens at rest in `user_oauth_tokens` |
+| `GMAIL_OAUTH_REDIRECT_URI` | Optional | Default `http://localhost:8000/api/gmail/callback` | Backend callback URL (must match Google Cloud Console redirect URI) |
+| `FRONTEND_URL` | Optional | Default `http://localhost:5173` | Frontend origin redirected to after `/api/gmail/callback` |
+| `ANTHROPIC_API_KEY` | For AI | [console.anthropic.com](https://console.anthropic.com) | Powers ReachAI chat, upload cleaning, and campaign copywriting |
+| `REACHCT_AI_MODEL` | Optional | Default `claude-haiku-4-5-20251001` | Claude model ID for `personalize.py` and `_generate` helpers |
+| `GMAIL_CAMPAIGN_MAX` | Optional | Default `500` | Max recipients per template draft campaign |
+| `GMAIL_PERSONALIZED_MAX` | Optional | Default `50` | Max recipients per ReachAI-personalized campaign |
+| `GMAIL_DRAFT_PACE_S` | Optional | Default `0.25` | Delay in seconds between Gmail draft API calls |
+
+Example `backend/.env`:
+
+```env
+DATABASE_URL=postgresql://postgres:password@localhost:5432/reachct
+JWT_SECRET=<64-char-hex-secret>
+GOOGLE_CLIENT_ID=<your-client-id>.apps.googleusercontent.com
+ALLOWED_EMAILS=you@gmail.com,teammate@company.com
+
+# Gmail draft campaigns (optional if not using Gmail drafts)
+GOOGLE_CLIENT_SECRET=GOCSPX-<your-client-secret>
+TOKEN_ENCRYPTION_KEY=<fernet-key>
+GMAIL_OAUTH_REDIRECT_URI=http://localhost:8000/api/gmail/callback
+FRONTEND_URL=http://localhost:5173
+
+# ReachAI + upload cleaning + personalized campaigns (optional)
+ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-- App: http://127.0.0.1:5173  
-- API health: http://127.0.0.1:8000/api/health  
+#### Frontend (`frontend/.env.local`)
+
+| Variable | Required | Where to get | Purpose |
+|----------|----------|--------------|---------|
+| `VITE_API_URL` | Optional | Default `http://localhost:8000` | ReachCT backend API base URL |
+| `VITE_GOOGLE_CLIENT_ID` | Yes | Same Web OAuth Client ID as `GOOGLE_CLIENT_ID` | Google Sign-In button on `/login` |
+
+Example `frontend/.env.local`:
+
+```env
+VITE_API_URL=http://localhost:8000
+VITE_GOOGLE_CLIENT_ID=<your-client-id>.apps.googleusercontent.com
+```
+
+### 3. Run locally
+
+**Terminal 1 — Backend (FastAPI + Playwright):**
+
+```bash
+cd backend
+python -m venv .venv
+.\.venv\Scripts\activate          # Windows (macOS/Linux: source .venv/bin/activate)
+pip install -r requirements.txt
+playwright install chromium
+uvicorn api:app --host 127.0.0.1 --port 8000 --reload
+```
+
+**Terminal 2 — Frontend (Vite):**
+
+```bash
+cd frontend
+npm install
+npm run dev -- --host localhost --port 5173
+```
+
+### 4. Verify your local setup
+
+1. **API health:** open `http://localhost:8000/api/health` → `{"status":"ok", ...}`.
+2. **Sign in:** open `http://localhost:5173`, click **Sign in**, and log in with an email listed in `ALLOWED_EMAILS`. (Testing with an unlisted Google account should show an authorization `403` error.)
+3. **Connect Gmail (optional):** go to `/settings` → **Connect Gmail** → approve the `gmail.compose` prompt → verify status shows connected (use **Send test draft** to confirm a draft appears in Gmail Drafts).
+4. **MCP (optional):** copy your `rct_…` API key from `/settings` into your MCP client config (see [MCP package setup](#mcp-package-setup)).
 
 ---
 
