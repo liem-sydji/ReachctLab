@@ -20,8 +20,8 @@ Everyone contributes to a shared growing companies pool. Personal databases hold
 **Queue worker child threads must be daemon=False.**
 Railway's proxy closes upstream connections on client disconnect (HTTP 499). Daemon threads die with the parent — setting `daemon=False` lets scrape jobs finish even when the user closes their tab.
 
-**AI upload/generation endpoints are disabled (raise 503).**
-`_generate()` and `_generate_json()` are stubbed out. ReachAI (`/api/ai/chat`) has its own Anthropic client and is active.
+**`_generate` / `_generate_json` call Anthropic (same model env as personalize: `REACHCT_AI_MODEL` / Haiku).**
+They power database upload cleaning and campaign generate/enhance. ReachAI chat (`/api/ai/chat`) and campaign personalization use Anthropic via their own clients. All require `ANTHROPIC_API_KEY`.
 
 **User DB entries use JSONB `data` column.**
 All user database content lives in a single JSONB column per entry. Column structure is derived dynamically from the keys present in entries. New fields appear automatically without schema migrations.

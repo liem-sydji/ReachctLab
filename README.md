@@ -260,7 +260,7 @@ npm run dev -- --host 127.0.0.1 --port 5173
 ## Non-obvious decisions
 
 1. **Queue children `daemon=False`** — survive client disconnect on Railway.
-2. **Stubbed `_generate` / `_generate_json`** (503); ReachAI uses its own Anthropic client.
+2. **Active Anthropic helpers** — `_generate` / `_generate_json` power database upload cleaning and legacy campaign generate/enhance; ReachAI chat and personalize use dedicated Anthropic clients (all need `ANTHROPIC_API_KEY`).
 3. **Gmail = drafts only** — humans send from Gmail; improves safety and deliverability review.
 4. **MCP long scrapes return `job_id` quickly** — poll until `done` (host timeout avoidance).
 

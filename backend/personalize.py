@@ -4,8 +4,8 @@ ReachAI (Claude) copywriting for campaigns:
   - generate_email:  one subject/body for one company row (personalized mode)
   - draft_template:  one reusable subject/body with {{merge tags}} for a whole database
 
-Uses its own Anthropic client, like /api/ai/chat — the disabled _generate() stubs in api.py
-are not involved. Output is sanitized to a small HTML allowlist; Gmail tokens never come
+Uses its own Anthropic client, like /api/ai/chat — independent of api.py's _generate()
+helpers. Output is sanitized to a small HTML allowlist; Gmail tokens never come
 near this module.
 """
 

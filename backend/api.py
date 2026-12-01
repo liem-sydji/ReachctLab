@@ -1,6 +1,6 @@
 """
 ReachCT — api.py  v2.1
-FastAPI backend — scraper + auth + user databases + Gemini upload cleaning.
+FastAPI backend — scraper + auth + user databases + Claude upload cleaning.
 """
 
 import os, sys, uuid, json, asyncio, io, re
@@ -42,10 +42,42 @@ def _get_claude():
     return _anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY",""))
 
 def _generate(prompt: str, max_tokens: int = 2000) -> str:
-    raise HTTPException(status_code=503, detail="AI features are currently disabled.")
+    """Call Claude with a user prompt; return concatenated text blocks."""
+    if not (os.environ.get("ANTHROPIC_API_KEY") or "").strip():
+        raise HTTPException(
+            status_code=503,
+            detail="ReachAI is not configured on the server (ANTHROPIC_API_KEY missing).",
+        )
+    model = os.environ.get("REACHCT_AI_MODEL", "claude-haiku-4-5-20251001")
+    try:
+        res = _get_claude().messages.create(
+            model=model,
+            max_tokens=max_tokens,
+            messages=[{"role": "user", "content": prompt}],
+        )
+    except _anthropic.AuthenticationError:
+        raise HTTPException(
+            status_code=503,
+            detail="ReachAI credentials were rejected (check ANTHROPIC_API_KEY).",
+        )
+    except _anthropic.PermissionDeniedError:
+        raise HTTPException(
+            status_code=503,
+            detail="ReachAI is not permitted to use this model.",
+        )
+    except _anthropic.BadRequestError as e:
+        if "credit" in str(e).lower():
+            raise HTTPException(status_code=503, detail="The Anthropic account is out of credit.")
+        raise HTTPException(status_code=502, detail="ReachAI rejected the request.")
+    except _anthropic.RateLimitError:
+        raise HTTPException(status_code=429, detail="ReachAI is rate limited right now.")
+    except _anthropic.APIError:
+        raise HTTPException(status_code=502, detail="ReachAI is temporarily unavailable.")
+    return "".join(b.text for b in res.content if getattr(b, "type", "") == "text")
 
 def _generate_json(prompt: str, max_tokens: int = 2000) -> str:
-    raise HTTPException(status_code=503, detail="AI features are currently disabled.")
+    """Same as _generate; callers strip fences and json.loads the result."""
+    return _generate(prompt, max_tokens=max_tokens)
 
 
 app = FastAPI(title="ReachCT API", version="2.1.0")
@@ -517,7 +549,6 @@ def export_user_db(db_id: int, authorization: str = Header(default=None)):
 # ── Upload with Claude cleaning ───────────────────────────────────────────────
 @app.post("/api/databases/{db_id}/upload")
 async def upload_file(db_id: int, file: UploadFile = File(...), authorization: str = Header(default=None)):
-    raise HTTPException(status_code=503, detail="File upload is currently disabled.")
     user = get_current_user(authorization)
     db   = get_user_database(db_id, int(user["sub"]))
     if not db: raise HTTPException(status_code=403, detail="Access denied")
@@ -541,7 +572,7 @@ async def upload_file(db_id: int, file: UploadFile = File(...), authorization: s
         # Convert to raw text for Claude to analyze
         raw_text = df.to_csv(index=False, header=False)
 
-        # Ask Gemini to identify and standardize the data
+        # Ask Claude to identify and standardize the data
         _prompt = f"""You are a data extraction specialist. Your job is to find company contact information in messy, unlabeled spreadsheet data.
 
 The data below may have: no headers, wrong column order, empty rows, mixed languages, extra noise, or partial information.
@@ -568,7 +599,7 @@ Return ONLY the JSON array starting with [ and ending with ]"""
         cleaned_rows = json.loads(response_text)
 
         if not isinstance(cleaned_rows, list):
-            raise ValueError("Gemini did not return a list")
+            raise ValueError("Claude did not return a list")
 
         # Save to user database
         entries = add_db_entries(db_id, [dict(row) for row in cleaned_rows])
@@ -588,10 +619,12 @@ Return ONLY the JSON array starting with [ and ending with ]"""
                 })
 
         cols = ["name","email","phone","website","city","country","company_type"]
-        return {"inserted": len(entries), "columns": cols, "cleaned_by": "gemini"}
+        return {"inserted": len(entries), "columns": cols, "cleaned_by": "claude"}
 
     except json.JSONDecodeError:
-        raise HTTPException(status_code=422, detail="Gemini could not parse the file. Make sure it contains company data.")
+        raise HTTPException(status_code=422, detail="Claude could not parse the file. Make sure it contains company data.")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Upload failed: {str(e)}")
 
@@ -682,7 +715,6 @@ def admin_cancel_all():
 # ── Shared DB upload (Push tab on DatabasePage, no user DB needed) ────────────
 @app.post("/api/upload-shared")
 async def upload_shared(file: UploadFile = File(...), authorization: str = Header(default=None)):
-    raise HTTPException(status_code=503, detail="File upload is currently disabled.")
     """Upload Excel/CSV directly to the shared companies table via Claude cleaning."""
     user = get_current_user(authorization)  # must be logged in
     try:
@@ -730,10 +762,12 @@ Return ONLY the JSON array, no explanation."""
                 })
                 inserted += 1
 
-        return {"inserted": inserted, "cleaned_by": "gemini"}
+        return {"inserted": inserted, "cleaned_by": "claude"}
 
     except json.JSONDecodeError:
-        raise HTTPException(status_code=422, detail="Gemini could not parse the file. Please ensure it contains company data.")
+        raise HTTPException(status_code=422, detail="Claude could not parse the file. Please ensure it contains company data.")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Upload failed: {str(e)}")
 
@@ -1271,7 +1305,6 @@ class GenerateCampaignRequest(BaseModel):
 
 @app.post("/api/campaigns/generate")
 def generate_campaign_content(body: GenerateCampaignRequest, authorization: str = Header(default=None)):
-    raise HTTPException(status_code=503, detail="AI features are currently disabled.")
     """Use Claude to generate email subject and body for a campaign."""
     user   = get_current_user(authorization)
 
@@ -1282,16 +1315,16 @@ def generate_campaign_content(body: GenerateCampaignRequest, authorization: str 
     if sample_names:
         context += f"\nExample companies: {', '.join(sample_names)}"
 
-        _prompt = f"""Generate a professional B2B outreach email for the following campaign.
+    _prompt = f"""Generate a professional B2B outreach email for the following campaign.
 
 {context}
 
 Return ONLY a JSON object with exactly two keys:
-- "subject": a compelling email subject line (max 60 chars)
-- "body": the email body in HTML format, professional and concise (150-200 words). Use {{{{name}}}} for the contact name and {{{{company}}}} for the company name as merge tags.
+  - "subject": a compelling email subject line (max 60 chars)
+  - "body": the email body in HTML format, professional and concise (150-200 words). Use {{{{name}}}} for the contact name and {{{{company}}}} for the company name as merge tags.
 
 Return ONLY the JSON, no explanation."""
-        _ai_result = _generate_json(_prompt, max_tokens=800)
+    _ai_result = _generate_json(_prompt, max_tokens=800)
 
     try:
         text = _ai_result
@@ -1351,8 +1384,7 @@ class EnhanceEmailRequest(BaseModel):
 
 @app.post("/api/campaigns/enhance")
 def enhance_email(body: EnhanceEmailRequest, authorization: str = Header(default=None)):
-    raise HTTPException(status_code=503, detail="AI features are currently disabled.")
-    """Gemini enhances/appends to the current email body based on user instruction."""
+    """Claude enhances/appends to the current email body based on user instruction."""
     get_current_user(authorization)
 
     result = _generate(f"""You are an email writing assistant for a B2B internship placement company.
