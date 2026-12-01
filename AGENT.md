@@ -10,7 +10,7 @@ Everyone contributes to a shared growing companies pool. Personal databases hold
 
 - **Backend:** FastAPI + PostgreSQL (Railway) + Playwright (Maps / URL scrape) + Anthropic (ReachAI)
 - **Frontend:** React 18 + Vite, inline styles only (no CSS framework)
-- **Auth:** Google OAuth → JWT (web); per-user API keys `rct_…` hashed at rest (MCP / scripts)
+- **Auth:** Google OAuth → JWT (web, gated by `ALLOWED_EMAILS` in `.env`); per-user API keys `rct_…` hashed at rest (MCP / scripts)
 - **Mail:** Gmail OAuth drafts only (tokens encrypted in `user_oauth_tokens`)
 - **MCP:** `packages/reachct-mcp` — HTTP client only (no DB drivers)
 - **Hosting:** Railway (API + Postgres Docker); Vite static frontend
@@ -32,9 +32,7 @@ LLM hosts often time out ~80s. Start the job, then poll status — do not block 
 **Gmail = drafts only.**
 Campaigns create drafts in the connected Gmail account; humans send from Gmail.
 
-## Visual identity
 
-`#E8005A` pink, `'Syne'` for headings, `'DM Sans'` for body. All inline styles. Match existing pages unless deliberately redesigning.
 
 ## Known constraints
 

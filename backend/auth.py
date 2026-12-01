@@ -1,15 +1,17 @@
 ﻿"""
 ReachCT — auth.py
-Google OAuth ID-token verification + JWT issuance + API key helpers.
+Google OAuth ID-token verification + ALLOWED_EMAILS gate + JWT issuance + API key helpers.
 
 Required env vars:
     GOOGLE_CLIENT_ID  — from Google Cloud Console OAuth 2.0 credentials
     JWT_SECRET        — any long random string (e.g. openssl rand -hex 32)
+    ALLOWED_EMAILS    — comma-separated list of emails permitted to sign in
 """
 
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from datetime import datetime, timedelta
 from typing import Optional, Tuple
@@ -26,12 +28,31 @@ JWT_EXPIRE_DAYS  = 7
 API_KEY_PREFIX = "rct_"
 
 
+def get_allowed_emails() -> set[str]:
+    """Return normalized lowercase email allowlist from ALLOWED_EMAILS."""
+    raw = os.environ.get("ALLOWED_EMAILS", "")
+    return {
+        part.strip().lower()
+        for part in re.split(r"[,;\s]+", raw)
+        if part.strip()
+    }
+
+
+def is_email_allowed(email: str) -> bool:
+    """Fail-closed check: only emails listed in ALLOWED_EMAILS may sign in."""
+    normalized = (email or "").strip().lower()
+    if not normalized:
+        return False
+    return normalized in get_allowed_emails()
+
+
 def verify_google_token(credential: str) -> dict:
     """Verify a Google ID token and return its claims."""
+    client_id = (os.environ.get("GOOGLE_CLIENT_ID") or GOOGLE_CLIENT_ID).strip()
     return id_token.verify_oauth2_token(
         credential,
         google_requests.Request(),
-        GOOGLE_CLIENT_ID,
+        client_id,
     )
 
 

@@ -30,7 +30,7 @@ from database import (
 )
 from reachct import scrape_google_maps, export_to_excel
 from auth import (
-    verify_google_token, create_jwt, decode_jwt,
+    verify_google_token, is_email_allowed, create_jwt, decode_jwt,
     generate_api_key, hash_api_key, looks_like_api_key,
 )
 
@@ -202,14 +202,22 @@ def auth_google(body: GoogleAuthRequest):
         info = verify_google_token(body.credential)
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid Google token")
-    user  = upsert_user(info["sub"], info.get("email",""), info.get("name",""), info.get("picture",""))
-    token = create_jwt(user["id"], info.get("email",""), info.get("name",""), info.get("picture",""))
+    email = (info.get("email") or "").strip().lower()
+    if info.get("email_verified") is False:
+        raise HTTPException(status_code=403, detail="Google email is not verified.")
+    if not is_email_allowed(email):
+        raise HTTPException(
+            status_code=403,
+            detail="This email is not authorized to sign in to ReachCT.",
+        )
+    user  = upsert_user(info["sub"], email, info.get("name",""), info.get("picture",""))
+    token = create_jwt(user["id"], email, info.get("name",""), info.get("picture",""))
     plaintext_key, key_meta = _ensure_api_key(user)
     resp = {
         "token": token,
         "user": {
             "id": user["id"],
-            "email": info.get("email",""),
+            "email": email,
             "name": info.get("name",""),
             "picture": info.get("picture",""),
             "api_key_prefix": key_meta.get("api_key_prefix"),

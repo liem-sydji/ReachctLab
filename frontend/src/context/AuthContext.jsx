@@ -26,7 +26,10 @@ export function AuthProvider({ children }) {
       headers: { "Content-Type": "application/json" },
       body:    JSON.stringify({ credential }),
     });
-    if (!res.ok) throw new Error("Login failed");
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || "Login failed");
+    }
     const data = await res.json();
     localStorage.setItem("rct_token", data.token);
     setToken(data.token);

@@ -171,6 +171,7 @@ Human (browser)     Google OAuth  →  POST /api/auth/google  →  JWT in localS
 MCP / scripts       Settings key  →  Authorization: Bearer rct_…  OR  x-api-key: rct_…
 ```
 
+- Google Sign-In is gated by `ALLOWED_EMAILS` in `backend/.env` (comma-separated); unlisted emails are rejected with `403`.
 - API keys are minted on first signup/login (and regenerable in Settings).
 - Server stores **hash + prefix only**; plaintext shown once.
 - `get_current_user` accepts JWT **or** API key; `x-api-key` is normalized to Bearer in middleware.
@@ -234,7 +235,7 @@ python -m venv .venv
 .\.venv\Scripts\activate          # Windows
 pip install -r requirements.txt
 playwright install chromium
-# set DATABASE_URL, JWT_SECRET, GOOGLE_CLIENT_ID, … in backend/.env
+# set DATABASE_URL, JWT_SECRET, GOOGLE_CLIENT_ID, ALLOWED_EMAILS, … in backend/.env
 uvicorn api:app --host 127.0.0.1 --port 8000 --reload
 
 # Frontend

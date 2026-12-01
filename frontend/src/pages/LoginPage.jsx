@@ -11,11 +11,12 @@ export default function LoginPage() {
   const [error, setError] = useState(null);
 
   async function handleSuccess(credentialResponse) {
+    setError(null);
     try {
       await login(credentialResponse.credential);
       navigate("/");
-    } catch {
-      setError("Login failed — please try again.");
+    } catch (err) {
+      setError(err?.message || "Login failed — please try again.");
     }
   }
 
